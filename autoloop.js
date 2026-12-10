@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Auto-Scaler (top & bottom) 3
 // @namespace    http://tampermonkey.net/
-// @version      7.51
+// @version      7.52
 // @downloadURL  https://raw.githubusercontent.com/linkedlisting/autoloop/main/autoloop.js
 // @homepageURL  https://github.com/linkedlisting/autoloop
 // @description  Auto-fit images/videos. Persistent loop chapters with per-loop speed and zoom, Shift+click a timeline loop range to switch to it, draggable transparent timeline, Shift+wheel frame stepping, and Shift+F5 reset that preserves loop chapters.
@@ -1215,6 +1215,11 @@
             chip.addEventListener("click", ev => {
                 ev.preventDefault();
                 ev.stopPropagation();
+                if (ev.ctrlKey) {
+                    // Ctrl+click anywhere on the tab toggles sequence inclusion.
+                    include.click();
+                    return;
+                }
                 selectLoop(loop.id, true);
             });
 
@@ -1230,18 +1235,19 @@
                 "outline:" + (include.checked ? "1px solid #fff" : "1px solid #222") + "; " +
                 "outline-offset:0;";
 
-            // The whole left-side checkbox area is a loop-selection hit target.
-            // Clicking the checkbox itself still only changes sequence inclusion.
+            // The entire left half of the tab is the checkbox hit area.
+            // Clicking there toggles sequence inclusion; Ctrl+click anywhere
+            // on the tab performs the same action.
             const includeHitArea = document.createElement("span");
-            includeHitArea.title = "Click the left side to select this loop";
+            includeHitArea.title = "Toggle this loop in the sequence (or Ctrl+click anywhere on the tab)";
             includeHitArea.style.cssText =
-                "flex:0 0 17px; width:17px; height:100%; display:flex; align-items:center; " +
-                "justify-content:center; cursor:pointer;";
+                "flex:0 0 50%; width:50%; max-width:50%; min-width:0; height:100%; " +
+                "display:flex; align-items:center; justify-content:center; cursor:pointer;";
             includeHitArea.addEventListener("click", ev => {
                 if (ev.target === include) return;
                 ev.preventDefault();
                 ev.stopPropagation();
-                selectLoop(loop.id, true);
+                include.click();
             });
             include.addEventListener("click", ev => ev.stopPropagation());
             includeHitArea.appendChild(include);
@@ -2009,7 +2015,7 @@
             ["X / 9, then C / 6", "Create a loop; C/6 again starts the next one 1 frame later"],
             ["Click loop chip", "Select loop; apply its own speed and zoom"],
             ["Shift+click loop range", "Switch to that loop and apply its speed/zoom"],
-            ["Checkbox on loop tab", "Choose sequence loops; none checked means all"],
+            ["Left half of tab / Ctrl+click tab", "Toggle sequence inclusion; none checked means all"],
             ["× on a loop chip", "Remove that loop"],
             ["Shift+Z / Shift+9 (number row or numpad)", "Cycle: off → loop sequence → selected loop"],
             ["Shift+X / Shift+C", "Clear all section loops"],
