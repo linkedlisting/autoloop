@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Auto-Scaler (top & bottom) 3
 // @namespace    http://tampermonkey.net/
-// @version      7.37
+// @version      7.38
 // @downloadURL  https://raw.githubusercontent.com/linkedlisting/autoloop/main/autoloop.js
 // @homepageURL  https://github.com/linkedlisting/autoloop
 // @description  Auto-fit images/videos. Persistent loop chapters with per-loop speed and zoom, Shift+click a timeline loop range to switch to it, draggable transparent timeline, Shift+wheel frame stepping, and Shift+F5 reset that preserves loop chapters.
@@ -1337,12 +1337,12 @@
         }
 
         const messages = [
-            "",
-            ""
+            "View constraint: fit height",
+            "View constraint: fit width"
         ];
         const indicator = document.createElement("div");
         indicator.textContent = messages[constraintMode];
-        indicator.style.cssText = "position:fixed; top:20px; left:50%; transform:translateX(-50%); background:rgba(0,0,0,0); color:white; padding:10px 20px; border-radius:5px; font-family:sans-serif; font-size:14px; z-index:10000; pointer-events:none;";
+        indicator.style.cssText = "position:fixed; top:20px; left:50%; transform:translateX(-50%); background:rgba(0,0,0,0.65); color:white; padding:8px 16px; border-radius:5px; font-family:sans-serif; font-size:14px; z-index:2147483647; pointer-events:none;";
         document.body.appendChild(indicator);
         currentIndicator = indicator;
 
@@ -1351,7 +1351,7 @@
                 indicator.remove();
                 currentIndicator = null;
             }
-        }, 500);
+        }, 900);
     }
 
     //-------------------------------------------------------
@@ -2020,6 +2020,7 @@
         panX = rect.left;
         panY = rect.top;
         scaleMedia();
+        showToast("View mode: FREE");
     }
 
     //-------------------------------------------------------
@@ -2385,6 +2386,7 @@
             scaleMedia();
             schedulePersistentSave();
             updateTimeline();
+            showToast("Zoom: " + zoom.toFixed(2) + "x");
         }
 
         ev.preventDefault();
@@ -2447,6 +2449,7 @@
 
             constraintsEnabled = !constraintsEnabled;
             schedulePersistentSave();
+            showToast("Edge constraints: " + (constraintsEnabled ? "ON" : "OFF"));
 
             if (constraintsEnabled) {
                 if (mode === 2) {
@@ -2511,6 +2514,7 @@
                     scaleMedia();
                 }
             }
+            showToast("Free pan mode: " + (constraintsFree ? "ON" : "OFF"));
 
             ev.preventDefault();
             return;
@@ -2557,6 +2561,7 @@
                     scaleMedia();
                 }
             }
+            showToast("Constrain all edges: " + (constraintModeAll ? "ON" : "OFF"));
 
             ev.preventDefault();
             return;
