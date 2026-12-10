@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Auto-Scaler (top & bottom) 3
 // @namespace    http://tampermonkey.net/
-// @version      7.44
+// @version      7.45
 // @downloadURL  https://raw.githubusercontent.com/linkedlisting/autoloop/main/autoloop.js
 // @homepageURL  https://github.com/linkedlisting/autoloop
 // @description  Auto-fit images/videos. Persistent loop chapters with per-loop speed and zoom, Shift+click a timeline loop range to switch to it, draggable transparent timeline, Shift+wheel frame stepping, and Shift+F5 reset that preserves loop chapters.
@@ -1129,7 +1129,22 @@
             include.style.cssText =
                 "flex:0 0 auto; width:" + checkboxSize + "px; height:" + checkboxSize +
                 "px; margin:0; padding:0; cursor:pointer; accent-color:#163;";
+
+            // The whole left-side checkbox area is a loop-selection hit target.
+            // Clicking the checkbox itself still only changes sequence inclusion.
+            const includeHitArea = document.createElement("span");
+            includeHitArea.title = "Click the left side to select this loop";
+            includeHitArea.style.cssText =
+                "flex:0 0 17px; width:17px; height:100%; display:flex; align-items:center; " +
+                "justify-content:center; cursor:pointer;";
+            includeHitArea.addEventListener("click", ev => {
+                if (ev.target === include) return;
+                ev.preventDefault();
+                ev.stopPropagation();
+                selectLoop(loop.id, true);
+            });
             include.addEventListener("click", ev => ev.stopPropagation());
+            includeHitArea.appendChild(include);
             include.addEventListener("change", ev => {
                 ev.stopPropagation();
                 loop.sequenceSelected = include.checked;
@@ -1145,7 +1160,7 @@
                 schedulePersistentSave();
                 updateTimeline();
             });
-            chip.appendChild(include);
+            chip.appendChild(includeHitArea);
 
             const label = document.createElement("span");
             label.style.cssText = "min-width:0; flex:1 1 auto; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;";
