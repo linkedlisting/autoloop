@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Auto-Scaler (top & bottom) 3
 // @namespace    http://tampermonkey.net/
-// @version      7.58
+// @version      7.59
 // @downloadURL  https://raw.githubusercontent.com/linkedlisting/autoloop/main/autoloop.js
 // @homepageURL  https://github.com/linkedlisting/autoloop
 // @description  Auto-fit images/videos. Persistent loop chapters with per-loop speed and zoom, Shift+click a timeline loop range to switch to it, draggable transparent timeline, Shift+wheel frame stepping, and Shift+F5 reset that preserves loop chapters.
@@ -332,6 +332,36 @@
         } else {
             selectFirstSequentialLoop(!media.paused);
         }
+    }
+
+    // Clicking loop tabs also builds the selection: the first tab becomes
+    // the selected-loop mode; clicking a different tab adds it to the sequence.
+    function selectLoopFromTab(id) {
+        const loop = sectionLoops.find(item => item.id === id);
+        if (!loop) return;
+
+        if (sectionLoopMode === "off") {
+            const selected = sectionLoops.filter(item => item.sequenceSelected === true);
+            if (selected.length === 0) {
+                loop.sequenceSelected = true;
+            } else if (!loop.sequenceSelected) {
+                loop.sequenceSelected = true;
+            }
+            syncLoopModeToSelection();
+        } else if (sectionLoopMode === "single" && selectedLoopId !== id) {
+            const current = getSelectedLoop();
+            if (current) current.sequenceSelected = true;
+            loop.sequenceSelected = true;
+            sectionLoopMode = "all";
+            sectionLoopModeUserSet = true;
+            sectionLoopsEnabled = true;
+            selectFirstSequentialLoop(!media.paused);
+            savePersistentState();
+            updateTimeline();
+        }
+
+        selectLoop(id, true);
+        savePersistentState();
     }
 
     function selectFirstSequentialLoop(resumePlayback) {
@@ -1254,7 +1284,7 @@
                     include.click();
                     return;
                 }
-                selectLoop(loop.id, true);
+                selectLoopFromTab(loop.id);
             });
 
             const include = document.createElement("input");
