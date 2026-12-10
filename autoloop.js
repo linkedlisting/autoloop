@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Auto-Scaler (top & bottom) 3
 // @namespace    http://tampermonkey.net/
-// @version      7.42
+// @version      7.43
 // @downloadURL  https://raw.githubusercontent.com/linkedlisting/autoloop/main/autoloop.js
 // @homepageURL  https://github.com/linkedlisting/autoloop
 // @description  Auto-fit images/videos. Persistent loop chapters with per-loop speed and zoom, Shift+click a timeline loop range to switch to it, draggable transparent timeline, Shift+wheel frame stepping, and Shift+F5 reset that preserves loop chapters.
@@ -843,12 +843,40 @@
             return el;
         };
         const box = make(document.body,
-            "height:46px; z-index:2147483646; background:rgba(0,0,0,0); border-radius:5px; user-select:none; box-sizing:border-box;");
+            "height:64px; z-index:2147483646; background:rgba(0,0,0,0); border-radius:5px; user-select:none; box-sizing:border-box;");
         box.style.position = "fixed";
         const loopList = make(box,
-            "left:8px; right:78px; top:2px; height:18px; display:flex; align-items:stretch; gap:3px; overflow:hidden; white-space:nowrap;");
+            "left:8px; right:8px; top:22px; height:18px; display:flex; align-items:stretch; gap:3px; overflow:hidden; white-space:nowrap;");
         const status = make(box,
-            "right:66px; top:4px; height:14px; color:#fff; font:10px/14px sans-serif; text-align:right; pointer-events:none;");
+            "left:140px; right:58px; top:4px; height:14px; color:#fff; font:10px/14px sans-serif; text-align:center; pointer-events:none;");
+
+        const selectionActions = make(box,
+            "left:8px; top:1px; height:18px; display:flex; align-items:center; gap:4px;");
+        const makeSelectionButton = (text, title, onClick) => {
+            const button = document.createElement("button");
+            button.type = "button";
+            button.textContent = text;
+            button.title = title;
+            button.style.cssText = "height:16px; box-sizing:border-box; padding:0 4px; border:1px solid #aaa; border-radius:3px; background:rgba(20,20,20,.85); color:#fff; font:8px/14px sans-serif; cursor:pointer; white-space:nowrap;";
+            button.addEventListener("click", ev => {
+                ev.preventDefault();
+                ev.stopPropagation();
+                onClick();
+            });
+            selectionActions.appendChild(button);
+            return button;
+        };
+        const selectAllButton = makeSelectionButton(
+            "SELECT ALL",
+            "Check every loop tab for sequence playback",
+            () => setAllLoopSelection(true)
+        );
+        const deselectAllButton = makeSelectionButton(
+            "DESELECT ALL",
+            "Clear every loop tab checkbox. With none checked, all loops play.",
+            () => setAllLoopSelection(false)
+        );
+
         const exportButton = document.createElement("button");
         exportButton.type = "button";
         exportButton.textContent = "EXPORT";
@@ -860,7 +888,7 @@
             chooseSourceForExport();
         });
         box.appendChild(exportButton);
-        const track = make(box, "left:10px; right:10px; top:22px; bottom:0; cursor:pointer; touch-action:none;");
+        const track = make(box, "left:10px; right:10px; top:42px; bottom:0; cursor:pointer; touch-action:none;");
         make(track, "left:0; right:0; top:10px; height:4px; background:rgba(220,220,220,0.65); border-radius:3px;");
         const segments = make(track, "left:0; right:0; top:0; bottom:0; pointer-events:none;");
         const head = make(track,
@@ -869,7 +897,7 @@
             "z-index:6; cursor:ew-resize; touch-action:none; pointer-events:none;");
         const handle = color => make(track,
             "top:1px; width:10px; margin-left:-5px; height:22px; border-radius:3px; cursor:ew-resize; touch-action:none; z-index:5; background:" + color + ";");
-        timeline = { box, loopList, status, exportButton, track, segments, head, start: handle("#3c6"), end: handle("#e55") };
+        timeline = { box, loopList, status, selectAllButton, deselectAllButton, exportButton, track, segments, head, start: handle("#3c6"), end: handle("#e55") };
         box.addEventListener("contextmenu", ev => ev.preventDefault());
         makeDraggable(timeline.start, track, true);
         makeDraggable(timeline.end, track, false);
@@ -1006,6 +1034,24 @@
         });
     }
 
+    function setAllLoopSelection(selected) {
+        for (const loop of sectionLoops) {
+            loop.sequenceSelected = selected;
+        }
+
+        if (sectionLoopMode === "all" && sectionLoops.length > 0) {
+            // Keep playback aligned with the newly applied sequence selection.
+            // With none checked, getSequentialLoops() intentionally includes all loops.
+            selectFirstSequentialLoop(!media.paused);
+        }
+
+        schedulePersistentSave();
+        updateTimeline();
+        showToast(selected
+            ? "All loops selected for the playback sequence"
+            : "No loops checked; playback sequence includes all loops");
+    }
+
     function updatePlayhead() {
         if (!timeline || !isFinite(media.duration)) return;
         timeline.head.style.left = (media.currentTime / media.duration * 100) + "%";
@@ -1028,7 +1074,14 @@
             (media.controls ? CONTROLS_ZONE_PX : 0) - 8;
         timeline.box.style.left = left + "px";
         timeline.box.style.width = Math.max(60, right - left) + "px";
-        timeline.box.style.top = Math.max(0, bottom - 46) + "px";
+        timeline.box.style.top = Math.max(0, bottom - 64) + "px";
+        timeline.status.style.display = timeline.box.clientWidth < 280 ? "none" : "block";
+        timeline.selectAllButton.disabled = sectionLoops.length === 0;
+        timeline.deselectAllButton.disabled = sectionLoops.length === 0;
+        for (const button of [timeline.selectAllButton, timeline.deselectAllButton]) {
+            button.style.opacity = button.disabled ? "0.45" : "1";
+            button.style.cursor = button.disabled ? "default" : "pointer";
+        }
 
         timeline.status.textContent = pendingLoopStart !== null
             ? "SET END (C)"
