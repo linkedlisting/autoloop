@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Auto-Scaler (top & bottom) 3
 // @namespace    http://tampermonkey.net/
-// @version      7.78
+// @version      7.79
 // @downloadURL  https://raw.githubusercontent.com/linkedlisting/autoloop/main/autoloop.js
 // @homepageURL  https://github.com/linkedlisting/autoloop
 // @description  Auto-fit images/videos. Persistent loop chapters with per-loop speed and zoom, Shift+click a timeline loop range to switch to it, draggable transparent timeline, Shift+wheel frame stepping, and Shift+F5 reset that preserves loop chapters.
@@ -1328,32 +1328,18 @@
         const isOnSelectedLoop = !!selected &&
             media.currentTime >= selected.start &&
             media.currentTime <= selected.end;
-        if (media.paused || !isOnSelectedLoop) {
-            timeline.head.style.display = "none";
-            return;
-        }
+        const isHighlighted = !media.paused && isOnSelectedLoop;
+        const trackHeight = parseFloat(timeline.track.style.height) || 22;
 
-        // Match the playhead's vertical position to the selected loop's lane,
-        // not to another overlapping loop that happens to share this time.
-        const ordered = sectionLoops.slice().sort((a, b) =>
-            a.start - b.start || a.end - b.end || a.id - b.id
-        );
-        const laneEnds = [];
-        let selectedLane = 0;
-        ordered.forEach(loop => {
-            let lane = laneEnds.findIndex(end => end <= loop.start);
-            if (lane < 0) lane = laneEnds.length;
-            laneEnds[lane] = loop.end;
-            if (loop.id === selected.id) selectedLane = lane;
-        });
-        const laneCount = Math.max(1, laneEnds.length);
-        const trackHeight = parseFloat(timeline.track.style.height) || Math.max(22, laneCount * 14 + 4);
-        const laneStride = (trackHeight - 4) / laneCount;
-        const barHeight = Math.min(10, Math.max(3, laneStride - 4));
-        const barTop = 2 + selectedLane * laneStride + (laneStride - barHeight) / 2;
-        timeline.head.style.top = barTop + "px";
-        timeline.head.style.height = barHeight + "px";
+        // The playhead remains a full-height marker at all times. Only its
+        // glow changes when playback is inside the currently selected loop.
+        timeline.head.style.top = "0px";
+        timeline.head.style.height = trackHeight + "px";
         timeline.head.style.left = (media.currentTime / media.duration * 100) + "%";
+        timeline.head.style.background = "linear-gradient(to right, transparent 0px, #fff 1px, #fff 3px, transparent 4px)";
+        timeline.head.style.boxShadow = isHighlighted
+            ? "0 0 0 1px #00e5ff, 0 0 7px 3px rgba(0,229,255,.9)"
+            : "0 0 3px 1px rgba(0,0,0,.9)";
         timeline.head.style.display = "block";
     }
 
