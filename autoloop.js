@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Auto-Scaler (top & bottom) 3
 // @namespace    http://tampermonkey.net/
-// @version      7.39
+// @version      7.40
 // @downloadURL  https://raw.githubusercontent.com/linkedlisting/autoloop/main/autoloop.js
 // @homepageURL  https://github.com/linkedlisting/autoloop
 // @description  Auto-fit images/videos. Persistent loop chapters with per-loop speed and zoom, Shift+click a timeline loop range to switch to it, draggable transparent timeline, Shift+wheel frame stepping, and Shift+F5 reset that preserves loop chapters.
@@ -1038,16 +1038,21 @@
             ? "#fc3" : (sectionLoopMode !== "off" ? "#7fda91" : "#ccc");
 
         timeline.loopList.replaceChildren();
-        const widthPerTab = timeline.loopList.clientWidth / Math.max(1, sectionLoops.length);
-        const chipFontSize = Math.max(7, Math.min(11, 6 + widthPerTab / 22));
-        const checkboxSize = Math.max(7, Math.min(11, chipFontSize));
+        // Keep tabs compact when there are only a few loops, then let flexbox
+        // shrink every tab evenly to fit the available on-screen timeline width.
+        const tabGap = 3;
+        const widthPerTab = Math.min(104, Math.max(0,
+            (timeline.loopList.clientWidth - Math.max(0, sectionLoops.length - 1) * tabGap) /
+            Math.max(1, sectionLoops.length)));
+        const chipFontSize = Math.max(6, Math.min(10, 5 + widthPerTab / 21));
+        const checkboxSize = Math.max(6, Math.min(10, chipFontSize));
         sectionLoops.forEach((loop, index) => {
             const chip = document.createElement("div");
             const isSelected = loop.id === selectedLoopId;
             chip.style.cssText =
-                "display:flex; flex:1 1 0; min-width:0; align-items:center; gap:" +
-                Math.max(1, chipFontSize * 0.3) + "px; height:17px; box-sizing:border-box; " +
-                "padding:0 " + Math.max(2, chipFontSize * 0.4) + "px; border-radius:3px; border:1px solid " +
+                "display:flex; flex:0 1 104px; width:104px; max-width:104px; min-width:0; align-items:center; gap:" +
+                Math.max(1, chipFontSize * 0.2) + "px; height:17px; box-sizing:border-box; " +
+                "padding:0 " + Math.max(1, chipFontSize * 0.3) + "px; border-radius:3px; border:1px solid " +
                 (isSelected ? "#fff" : "#777") + "; background:" +
                 getLoopColor(index) + "; color:#111; font:" + chipFontSize + "px/" +
                 Math.max(9, chipFontSize + 4) + "px sans-serif; cursor:pointer; overflow:hidden;";
