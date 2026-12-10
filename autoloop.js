@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Auto-Scaler (top & bottom) 3
 // @namespace    http://tampermonkey.net/
-// @version      7.60
+// @version      7.61
 // @downloadURL  https://raw.githubusercontent.com/linkedlisting/autoloop/main/autoloop.js
 // @homepageURL  https://github.com/linkedlisting/autoloop
 // @description  Auto-fit images/videos. Persistent loop chapters with per-loop speed and zoom, Shift+click a timeline loop range to switch to it, draggable transparent timeline, Shift+wheel frame stepping, and Shift+F5 reset that preserves loop chapters.
@@ -314,21 +314,28 @@
         return sequence.slice().sort((a, b) => a.start - b.start || a.id - b.id);
     }
 
-    // When playback mode is OFF, checkbox selection automatically chooses
-    // the matching mode: one checked loop repeats alone; multiple checked
-    // loops play as a sequence. Clearing all checks leaves mode OFF.
+    // Keep playback mode derived from the checked loops whenever the
+    // selection changes: none = OFF, one = LOOP SELECTED, multiple = LOOP SELECTION.
     function syncLoopModeToSelection() {
-        if (sectionLoopMode !== "off") return;
-        const selected = sectionLoops.filter(loop => loop.sequenceSelected === true);
-        if (selected.length === 0) return;
+        const selected = sectionLoops.filter(loop => loop.sequenceSelected === true)
+            .sort((a, b) => a.start - b.start || a.id - b.id);
+
+        if (selected.length === 0) {
+            sectionLoopMode = "off";
+            sectionLoopModeUserSet = false;
+            sectionLoopsEnabled = false;
+            return;
+        }
 
         sectionLoopMode = selected.length === 1 ? "single" : "all";
         sectionLoopModeUserSet = true;
         sectionLoopsEnabled = true;
 
         if (selected.length === 1) {
-            selectedLoopId = selected[0].id;
-            lastLoopTime = selected[0].start;
+            const onlyLoop = selected[0];
+            selectedLoopId = onlyLoop.id;
+            lastLoopTime = onlyLoop.start;
+            selectLoop(onlyLoop.id, false, false);
         } else {
             selectFirstSequentialLoop(!media.paused);
         }
@@ -340,26 +347,18 @@
         const loop = sectionLoops.find(item => item.id === id);
         if (!loop) return;
 
-        if (sectionLoopMode === "off") {
-            const selected = sectionLoops.filter(item => item.sequenceSelected === true);
-            if (selected.length === 0) {
-                loop.sequenceSelected = true;
-            } else if (!loop.sequenceSelected) {
-                loop.sequenceSelected = true;
-            }
-            syncLoopModeToSelection();
-        } else if (sectionLoopMode === "single" && selectedLoopId !== id) {
+        if (sectionLoopMode === "single" && selectedLoopId !== id) {
             const current = getSelectedLoop();
             if (current) current.sequenceSelected = true;
             loop.sequenceSelected = true;
-            sectionLoopMode = "all";
-            sectionLoopModeUserSet = true;
-            sectionLoopsEnabled = true;
-            selectFirstSequentialLoop(!media.paused);
-            savePersistentState();
-            updateTimeline();
+        } else if (sectionLoopMode === "all") {
+            // Every newly activated tab joins the existing sequence.
+            loop.sequenceSelected = true;
+        } else if (sectionLoopMode === "off") {
+            loop.sequenceSelected = true;
         }
 
+        syncLoopModeToSelection();
         selectLoop(id, true);
         savePersistentState();
     }
@@ -1319,14 +1318,13 @@
                 ev.stopPropagation();
                 loop.sequenceSelected = include.checked;
                 syncLoopModeToSelection();
+                const hasCheckedLoops = sectionLoops.some(item => item.sequenceSelected === true);
                 if (sectionLoopMode === "all") {
-                    // Rebuild the sequence from its first item after every
-                    // checkbox change. With none checked, getSequentialLoops()
-                    // deliberately falls back to every saved loop.
-                    selectFirstSequentialLoop(!media.paused);
-                    const hasCheckedLoops = sectionLoops.some(item => item.sequenceSelected === true);
-                    showToast("Loop sequence: " + getSequentialLoops().length +
-                        (hasCheckedLoops ? " selected loop(s)" : " all loops (none checked)"));
+                    showToast("Loop sequence: " + getSequentialLoops().length + " selected loop(s)");
+                } else if (sectionLoopMode === "single") {
+                    showToast("Loop selected: " + getSelectedLoop().id);
+                } else if (!hasCheckedLoops) {
+                    showToast("Loop mode: OFF");
                 }
                 savePersistentState();
                 updateTimeline();
