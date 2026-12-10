@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Auto-Scaler (top & bottom) 3
 // @namespace    http://tampermonkey.net/
-// @version      7.26
+// @version      7.27
 // @description  Auto-fit images/videos. Persistent loop chapters with per-loop speed and zoom, Shift+click a timeline loop range to switch to it, draggable transparent timeline, Shift+wheel frame stepping, and Shift+F5 reset that preserves loop chapters.
 // @match        *://*/*
 // @match        *://*/*.jpg
@@ -140,7 +140,8 @@
                     zoom: loop.zoom
                 })) : [],
                 selectedLoopId,
-                sectionLoopsEnabled,
+                sectionLoopsEnabled: sectionLoopMode !== "off",
+                sectionLoopMode,
                 pendingLoopStart,
                 overlayOn,
                 nativeLoop: isVideo ? media.loop : null,
@@ -206,7 +207,9 @@
     let pendingLoopStart = Number.isFinite(storedState?.pendingLoopStart)
         ? storedState.pendingLoopStart : null;
     let nextLoopId = sectionLoops.reduce((max, loop) => Math.max(max, loop.id), 0) + 1;
-    let sectionLoopsEnabled = storedState?.sectionLoopsEnabled === true && sectionLoops.length > 0;
+    let sectionLoopMode = storedState?.sectionLoopMode === "all" ? "all" :
+        ((storedState?.sectionLoopMode === "single" || storedState?.sectionLoopsEnabled === true) && sectionLoops.length > 0 ? "single" : "off");
+    let sectionLoopsEnabled = sectionLoopMode !== "off";
     let lastLoopTime = 0;
     let loopSeekPending = false;
 
@@ -285,7 +288,7 @@
     }
 
     function enforceLoop(frameTime) {
-        const loop = sectionLoopsEnabled ? getSelectedLoop() : null;
+        const loop = sectionLoopMode !== "off" ? getSelectedLoop() : null;
         if (!loop || media.paused || media.seeking || loopSeekPending) return;
 
         const t = Number.isFinite(frameTime) ? frameTime : media.currentTime;
@@ -296,7 +299,16 @@
         // it and seek before the next out-of-range frame can be displayed.
         const boundary = loop.end - Math.max(0.01, frameDuration * 1.1);
         if (t >= boundary || media.currentTime >= loop.end) {
-            seekToLoopStart(loop, true);
+            if (sectionLoopMode === "all" && sectionLoops.length > 1) {
+                const ordered = [...sectionLoops].sort((a, b) => a.start - b.start);
+                const index = ordered.findIndex(item => item.id === loop.id);
+                const next = ordered[(index + 1) % ordered.length];
+                selectedLoopId = next.id;
+                selectLoop(next.id, false);
+                seekToLoopStart(next, true);
+            } else {
+                seekToLoopStart(loop, true);
+            }
         }
     }
 
@@ -378,14 +390,17 @@
 
     function toggleSectionLoops() {
         if (sectionLoops.length === 0) {
-            showToast("Create a loop first (X = start, C = end)");
+            showToast("Create a loop first (X/6 = start, C/9 = end)");
             return;
         }
-        sectionLoopsEnabled = !sectionLoopsEnabled;
+        sectionLoopMode = sectionLoopMode === "off" ? "single" :
+            (sectionLoopMode === "single" ? "all" : "off");
+        sectionLoopsEnabled = sectionLoopMode !== "off";
         if (getSelectedLoop()) lastLoopTime = media.currentTime;
         schedulePersistentSave();
         updateTimeline();
-        showToast("Section looping: " + (sectionLoopsEnabled ? "ON" : "OFF"));
+        showToast("Section looping: " + (sectionLoopMode === "off" ? "OFF" :
+            sectionLoopMode === "single" ? "SELECTED LOOP" : "ALL LOOPS IN SEQUENCE"));
     }
 
     //-------------------------------------------------------
@@ -630,9 +645,10 @@
 
         timeline.status.textContent = pendingLoopStart !== null
             ? "SET END (C)"
-            : (sectionLoopsEnabled ? "SECTIONS ON" : "SECTIONS OFF");
+            : (sectionLoopMode === "single" ? "SELECTED LOOP" :
+                sectionLoopMode === "all" ? "ALL LOOPS" : "SECTIONS OFF");
         timeline.status.style.color = pendingLoopStart !== null
-            ? "#fc3" : (sectionLoopsEnabled ? "#7fda91" : "#ccc");
+            ? "#fc3" : (sectionLoopMode !== "off" ? "#7fda91" : "#ccc");
 
         timeline.loopList.replaceChildren();
         sectionLoops.forEach((loop, index) => {
@@ -807,9 +823,15 @@
         // If a section loop reaches the actual end of the video, restart at
         // the selected loop's start. Native whole-video looping (L) is separate.
         media.addEventListener("ended", () => {
-            const loop = sectionLoopsEnabled ? getSelectedLoop() : null;
+            const loop = sectionLoopMode !== "off" ? getSelectedLoop() : null;
             if (!loop || loopSeekPending) return;
-            seekToLoopStart(loop, true);
+            if (sectionLoopMode === "all" && sectionLoops.length > 1) {
+                const ordered = [...sectionLoops].sort((a, b) => a.start - b.start);
+                const index = ordered.findIndex(item => item.id === loop.id);
+                const next = ordered[(index + 1) % ordered.length];
+                selectLoop(next.id, false);
+                seekToLoopStart(next, true);
+            } else seekToLoopStart(loop, true);
         });
 
         let userInteracted = false;
@@ -1353,11 +1375,11 @@
             [", .", "Previous / next frame"],
             ["N", "Overlay on/off"],
             ["L", "Whole-video loop on/off"],
-            ["X, then C", "Create and save a new section loop"],
+            ["X / 6, then C / 9", "Create and save a new section loop"],
             ["Click loop chip", "Select loop; apply its own speed and zoom"],
             ["Shift+click loop range", "Switch to that loop and apply its speed/zoom"],
             ["× on a loop chip", "Remove that loop"],
-            ["Shift+Z", "Section loops on / off"],
+            ["Shift+Z / Shift+9", "Cycle: off → selected loop → all loops in sequence"],
             ["Shift+X / Shift+C", "Clear all section loops"],
             ["Drag selected markers", "Move loop start / end (Shift: fine)"],
             ["Alt+Wheel", "Zoom (Shift+Alt: fine)"],
@@ -1694,19 +1716,19 @@
                 return;
             }
 
-            // Shift+Z: enable/disable the selected saved section loop
-            if (key === "z" && ev.shiftKey) {
+            // Shift+Z or Shift+9: cycle section-loop playback mode
+            if ((key === "z" && ev.shiftKey) || (ev.shiftKey && ev.code === "Digit9")) {
                 if (!ev.repeat) toggleSectionLoops();
                 ev.preventDefault();
                 ev.stopPropagation();
                 return;
             }
 
-            // X: start a new section loop; C: save its end. Shift clears all.
-            if (key === "x" || key === "c") {
+            // X/6: start a new section loop; C/9: save its end. Shift+X/C clears all.
+            if (["x", "c", "6", "9"].includes(key)) {
                 if (!ev.repeat) {
-                    if (ev.shiftKey) clearLoopPoints();
-                    else setLoopPoint(key === "x");
+                    if ((key === "x" || key === "c") && ev.shiftKey) clearLoopPoints();
+                    else if (!ev.shiftKey) setLoopPoint(key === "x" || key === "6");
                 }
                 ev.preventDefault();
                 return;
