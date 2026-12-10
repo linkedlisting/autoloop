@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Auto-Scaler (top & bottom) 3
 // @namespace    http://tampermonkey.net/
-// @version      7.28
+// @version      7.29
 // @description  Auto-fit images/videos. Persistent loop chapters with per-loop speed and zoom, Shift+click a timeline loop range to switch to it, draggable transparent timeline, Shift+wheel frame stepping, and Shift+F5 reset that preserves loop chapters.
 // @match        *://*/*
 // @match        *://*/*.jpg
@@ -344,9 +344,9 @@
         const t = media.currentTime;
         if (isStart) {
             pendingLoopStart = t;
-            showToast("New loop start: " + formatTime(t) + " (press C to save end)");
+            showToast("New loop start: " + formatTime(t) + " (press C/6 to save end)");
         } else if (pendingLoopStart === null) {
-            showToast("Press X to set a new loop start first");
+            showToast("Press X/9 to set a new loop start first");
         } else if (t <= pendingLoopStart + 0.05) {
             showToast("Loop end must be after start");
         } else {
@@ -422,7 +422,7 @@
 
     function toggleSectionLoops() {
         if (sectionLoops.length === 0) {
-            showToast("Create a loop first (X/6 = start, C/9 = end)");
+            showToast("Create a loop first (X/9 = start, C/6 = end)");
             return;
         }
         sectionLoopMode = sectionLoopMode === "off" ? "single" :
@@ -1435,7 +1435,7 @@
             [", .", "Previous / next frame"],
             ["N", "Overlay on/off"],
             ["L", "Whole-video loop on/off"],
-            ["X / 6, then C / 9", "Create and save a new section loop"],
+            ["X / 9, then C / 6", "Create and save a new section loop"],
             ["Click loop chip", "Select loop; apply its own speed and zoom"],
             ["Shift+click loop range", "Switch to that loop and apply its speed/zoom"],
             ["Checkbox on loop tab", "Choose sequence loops; none checked means all"],
@@ -1785,11 +1785,11 @@
                 return;
             }
 
-            // X/6: start a new section loop; C/9: save its end. Shift+X/C clears all.
+            // X/9: start a new section loop; C/6: save its end. Shift+X/C clears all.
             if (["x", "c", "6", "9"].includes(key)) {
                 if (!ev.repeat) {
                     if ((key === "x" || key === "c") && ev.shiftKey) clearLoopPoints();
-                    else if (!ev.shiftKey) setLoopPoint(key === "x" || key === "6");
+                    else if (!ev.shiftKey) setLoopPoint(key === "x" || key === "9");
                 }
                 ev.preventDefault();
                 return;
