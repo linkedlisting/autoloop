@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Auto-Scaler (top & bottom) 3
 // @namespace    http://tampermonkey.net/
-// @version      7.64
+// @version      7.65
 // @downloadURL  https://raw.githubusercontent.com/linkedlisting/autoloop/main/autoloop.js
 // @homepageURL  https://github.com/linkedlisting/autoloop
 // @description  Auto-fit images/videos. Persistent loop chapters with per-loop speed and zoom, Shift+click a timeline loop range to switch to it, draggable transparent timeline, Shift+wheel frame stepping, and Shift+F5 reset that preserves loop chapters.
@@ -431,12 +431,25 @@
     // resume only after the seek is complete. Pausing before seeking prevents
     // the browser from presenting any frames from the section after loop.end.
     function seekToLoopStart(loop, resumePlayback) {
-        if (!loop || loopSeekPending) return;
+        if (!loop) return;
+
+        // A previous seek can occasionally fail to produce a seeked event
+        // (notably when playback reaches the media's actual end). Recover it
+        // before starting another restart rather than leaving looping locked.
+        if (loopSeekPending) {
+            if (media.seeking) return;
+            loopSeekPending = false;
+        }
 
         loopSeekPending = true;
         media.pause();
+        let finished = false;
+        let recoveryTimer = 0;
 
         const finishSeek = () => {
+            if (finished) return;
+            finished = true;
+            clearTimeout(recoveryTimer);
             media.removeEventListener("seeked", finishSeek);
             loopSeekPending = false;
             lastLoopTime = loop.start;
@@ -452,8 +465,28 @@
         media.addEventListener("seeked", finishSeek);
         try {
             media.currentTime = loop.start;
+            // Some browsers do not dispatch seeked when the target is already
+            // the current position. Complete immediately if no seek is needed.
+            if (!media.seeking && Math.abs(media.currentTime - loop.start) < 0.02) {
+                finishSeek();
+                return;
+            }
+            // Last-resort recovery for a seek that never completes or emits
+            // seeked. Retry the target once, then release the pending state.
+            recoveryTimer = setTimeout(() => {
+                if (finished) return;
+                if (Math.abs(media.currentTime - loop.start) >= 0.02) {
+                    try {
+                        media.currentTime = loop.start;
+                    } catch (error) {
+                        console.warn("Auto-Scaler: loop seek recovery failed", error);
+                    }
+                }
+                recoveryTimer = setTimeout(finishSeek, 500);
+            }, 1500);
         } catch (error) {
             media.removeEventListener("seeked", finishSeek);
+            clearTimeout(recoveryTimer);
             loopSeekPending = false;
             console.warn("Auto-Scaler: section loop seek failed", error);
             if (resumePlayback) media.play().catch(() => {});
