@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Auto-Scaler (top & bottom) 3
 // @namespace    http://tampermonkey.net/
-// @version      7.77
+// @version      7.78
 // @downloadURL  https://raw.githubusercontent.com/linkedlisting/autoloop/main/autoloop.js
 // @homepageURL  https://github.com/linkedlisting/autoloop
 // @description  Auto-fit images/videos. Persistent loop chapters with per-loop speed and zoom, Shift+click a timeline loop range to switch to it, draggable transparent timeline, Shift+wheel frame stepping, and Shift+F5 reset that preserves loop chapters.
@@ -1898,7 +1898,14 @@
         }
         const el = document.createElement("div");
         el.textContent = text;
-        el.style.cssText = "position:fixed; top:20px; left:50%; transform:translateX(-50%); background:rgba(0,0,0,0.65); color:#fff; padding:8px 16px; border-radius:5px; font-family:sans-serif; font-size:14px; z-index:2147483647; pointer-events:none;";
+        const timelineTop = timeline?.box && timeline.box.style.display !== "none"
+            ? timeline.box.getBoundingClientRect().top
+            : null;
+        const bottomOffset = Number.isFinite(timelineTop)
+            ? Math.max(20, window.innerHeight - timelineTop + 8)
+            : 90;
+        el.style.cssText = "position:fixed; bottom:" + bottomOffset +
+            "px; left:50%; transform:translateX(-50%); background:rgba(0,0,0,0.65); color:#fff; padding:8px 16px; border-radius:5px; font-family:sans-serif; font-size:14px; z-index:2147483647; pointer-events:none;";
         document.body.appendChild(el);
         toastEl = el;
         toastTimer = setTimeout(() => {
