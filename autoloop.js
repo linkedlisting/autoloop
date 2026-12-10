@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Auto-Scaler (top & bottom) 3
 // @namespace    http://tampermonkey.net/
-// @version      7.34
+// @version      7.35
 // @downloadURL  https://raw.githubusercontent.com/linkedlisting/autoloop/main/autoloop.js
 // @homepageURL  https://github.com/linkedlisting/autoloop
 // @description  Auto-fit images/videos. Persistent loop chapters with per-loop speed and zoom, Shift+click a timeline loop range to switch to it, draggable transparent timeline, Shift+wheel frame stepping, and Shift+F5 reset that preserves loop chapters.
@@ -129,6 +129,7 @@
     }
 
     let persistTimer = null;
+    let lastPlayheadSaveAt = 0;
 
     function savePersistentState() {
         try {
@@ -151,6 +152,7 @@
                 playbackRate: isVideo ? media.playbackRate : null,
                 volume: isVideo ? media.volume : null,
                 muted: isVideo ? media.muted : null,
+                currentTime: isVideo ? media.currentTime : null,
                 // Zoom persists globally; pan, mode and constraints reset on reload.
                 zoom
             };
@@ -1076,13 +1078,41 @@
         media.removeAttribute("autoplay");
         media.pause();
 
+        // Restore the last position after media metadata is available.
+        const savedCurrentTime = Number(storedState?.currentTime);
+        if (Number.isFinite(savedCurrentTime) && savedCurrentTime >= 0) {
+            const restorePlayhead = () => {
+                if (!Number.isFinite(media.duration)) return;
+                const restoreTime = Math.min(savedCurrentTime, Math.max(0, media.duration - 0.001));
+                try {
+                    media.currentTime = restoreTime;
+                } catch (error) {
+                    console.warn("Auto-Scaler: unable to restore playhead", error);
+                }
+            };
+            if (media.readyState >= 1 && Number.isFinite(media.duration)) {
+                restorePlayhead();
+            } else {
+                media.addEventListener("loadedmetadata", restorePlayhead, { once: true });
+            }
+        }
+
         trackFrames();
         setupAutoHide();
         // Fallback for background tabs and browsers without frame callbacks
         if (typeof media.requestVideoFrameCallback !== "function") {
             media.addEventListener("timeupdate", () => enforceLoop(media.currentTime));
         }
-        media.addEventListener("timeupdate", updatePlayhead);
+        media.addEventListener("timeupdate", () => {
+            updatePlayhead();
+            const now = Date.now();
+            if (now - lastPlayheadSaveAt >= 1000) {
+                lastPlayheadSaveAt = now;
+                savePersistentState();
+            }
+        });
+        media.addEventListener("pause", savePersistentState);
+        media.addEventListener("seeked", savePersistentState);
         media.addEventListener("volumechange", schedulePersistentSave);
         window.addEventListener("resize", () => requestAnimationFrame(updateTimeline));
         // If a section loop reaches the actual end of the video, restart at
