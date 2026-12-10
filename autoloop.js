@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Auto-Scaler (top & bottom) 3
 // @namespace    http://tampermonkey.net/
-// @version      7.46
+// @version      7.47
 // @downloadURL  https://raw.githubusercontent.com/linkedlisting/autoloop/main/autoloop.js
 // @homepageURL  https://github.com/linkedlisting/autoloop
 // @description  Auto-fit images/videos. Persistent loop chapters with per-loop speed and zoom, Shift+click a timeline loop range to switch to it, draggable transparent timeline, Shift+wheel frame stepping, and Shift+F5 reset that preserves loop chapters.
@@ -903,6 +903,30 @@
         const handle = color => make(track,
             "top:1px; width:10px; margin-left:-5px; height:22px; border-radius:3px; cursor:ew-resize; touch-action:none; z-index:5; background:" + color + ";");
         timeline = { box, loopList, status, selectAllButton, deselectAllButton, exportButton, track, segments, head, start: handle("#3c6"), end: handle("#e55") };
+
+        // Ctrl+wheel over the loop tabs selects the previous/next tab instead
+        // of zooming the video. The normal Ctrl+wheel zoom remains active elsewhere.
+        let lastLoopTabWheelAt = 0;
+        loopList.addEventListener("wheel", ev => {
+            if (!ev.ctrlKey || ev.shiftKey || ev.altKey || ev.metaKey) return;
+            const delta = ev.deltaY !== 0 ? ev.deltaY : ev.deltaX;
+            if (!delta || sectionLoops.length === 0) return;
+
+            ev.preventDefault();
+            ev.stopPropagation();
+
+            const now = performance.now();
+            if (now - lastLoopTabWheelAt < 120) return;
+            lastLoopTabWheelAt = now;
+
+            const currentIndex = sectionLoops.findIndex(loop => loop.id === selectedLoopId);
+            const direction = delta > 0 ? 1 : -1;
+            const nextIndex = currentIndex < 0
+                ? (direction > 0 ? 0 : sectionLoops.length - 1)
+                : (currentIndex + direction + sectionLoops.length) % sectionLoops.length;
+            selectLoop(sectionLoops[nextIndex].id, true);
+        }, { passive: false });
+
         box.addEventListener("contextmenu", ev => ev.preventDefault());
         makeDraggable(timeline.start, track, true);
         makeDraggable(timeline.end, track, false);
