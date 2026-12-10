@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Auto-Scaler (top & bottom) 3
 // @namespace    http://tampermonkey.net/
-// @version      7.40
+// @version      7.41
 // @downloadURL  https://raw.githubusercontent.com/linkedlisting/autoloop/main/autoloop.js
 // @homepageURL  https://github.com/linkedlisting/autoloop
 // @description  Auto-fit images/videos. Persistent loop chapters with per-loop speed and zoom, Shift+click a timeline loop range to switch to it, draggable transparent timeline, Shift+wheel frame stepping, and Shift+F5 reset that preserves loop chapters.
@@ -1827,7 +1827,7 @@
             ["Shift+click loop range", "Switch to that loop and apply its speed/zoom"],
             ["Checkbox on loop tab", "Choose sequence loops; none checked means all"],
             ["× on a loop chip", "Remove that loop"],
-            ["Shift+Z / Shift+9", "Cycle: off → selected loop → loop sequence"],
+            ["Shift+Z / Shift+9 (number row or numpad)", "Cycle: off → selected loop → loop sequence"],
             ["Shift+X / Shift+C", "Clear all section loops"],
             ["Drag selected markers", "Move loop start / end (Shift: fine)"],
             ["Ctrl+Shift+← →", "Pan horizontally"],
@@ -2138,6 +2138,23 @@
     });
 
     //-------------------------------------------------------
+    // Shift+9: cycle section-loop playback mode.
+    // Support both the number row and numpad, plus shifted characters
+    // produced by keyboard layouts such as German ( where 9 becomes "(".
+    // Capture this shortcut before the page can intercept the key event.
+    //-------------------------------------------------------
+    window.addEventListener("keydown", ev => {
+        const isShiftNine = ev.shiftKey &&
+            (ev.code === "Digit9" || ev.code === "Numpad9" ||
+                ev.key === "(" || ev.key === "9");
+        if (!isVideo || !isShiftNine || ev.ctrlKey || ev.altKey || ev.metaKey) return;
+
+        if (!ev.repeat) toggleSectionLoops();
+        ev.preventDefault();
+        ev.stopImmediatePropagation();
+    }, true);
+
+    //-------------------------------------------------------
     // Key handler (arrow keys + video hotkeys)
     //-------------------------------------------------------
     window.addEventListener("keydown", (ev) => {
@@ -2171,8 +2188,8 @@
                 return;
             }
 
-            // Shift+Z or Shift+9: cycle section-loop playback mode
-            if ((key === "z" && ev.shiftKey) || (ev.shiftKey && ev.code === "Digit9")) {
+            // Shift+Z: cycle section-loop playback mode (Shift+9 handled in capture phase)
+            if (key === "z" && ev.shiftKey) {
                 if (!ev.repeat) toggleSectionLoops();
                 ev.preventDefault();
                 ev.stopPropagation();
