@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Auto-Scaler (top & bottom) 3
 // @namespace    http://tampermonkey.net/
-// @version      7.62
+// @version      7.63
 // @downloadURL  https://raw.githubusercontent.com/linkedlisting/autoloop/main/autoloop.js
 // @homepageURL  https://github.com/linkedlisting/autoloop
 // @description  Auto-fit images/videos. Persistent loop chapters with per-loop speed and zoom, Shift+click a timeline loop range to switch to it, draggable transparent timeline, Shift+wheel frame stepping, and Shift+F5 reset that preserves loop chapters.
@@ -187,6 +187,7 @@
             sectionLoopsEnabled: sectionLoopMode !== "off",
             sectionLoopMode,
             sectionLoopModeUserSet,
+            sectionLoopModeManual,
             pendingLoopStart,
             overlayOn,
             nativeLoop: isVideo ? media.loop : null,
@@ -290,6 +291,10 @@
     // Only restore modes explicitly chosen by the user. Fresh installs, resets,
     // and legacy snapshots that merely stored a default mode remain OFF.
     let sectionLoopModeUserSet = storedState?.sectionLoopModeUserSet === true;
+    // Explicit mode cycling is independent of the checkbox-derived mode.
+    // In particular, LOOP SELECTED must remain available even with several
+    // loops checked for a sequence.
+    let sectionLoopModeManual = storedState?.sectionLoopModeManual === true;
     let sectionLoopMode = sectionLoopModeUserSet && storedState?.sectionLoopMode === "all" ? "all" :
         (sectionLoopModeUserSet && storedState?.sectionLoopMode === "single" && sectionLoops.length > 0 ? "single" : "off");
     let sectionLoopsEnabled = sectionLoopMode !== "off";
@@ -317,6 +322,8 @@
     // Keep playback mode derived from the checked loops whenever the
     // selection changes: none = OFF, one = LOOP SELECTED, multiple = LOOP SELECTION.
     function syncLoopModeToSelection(skipSequenceSeek = false) {
+        // Checkbox changes take control back from the manual mode cycle.
+        sectionLoopModeManual = false;
         const selected = sectionLoops.filter(loop => loop.sequenceSelected === true)
             .sort((a, b) => a.start - b.start || a.id - b.id);
 
@@ -346,6 +353,14 @@
     function selectLoopFromTab(id) {
         const loop = sectionLoops.find(item => item.id === id);
         if (!loop) return;
+
+        if (sectionLoopMode === "single" && sectionLoopModeManual) {
+            // In explicit LOOP SELECTED mode, changing the active tab changes
+            // which clip repeats. It must not silently switch to a sequence.
+            selectLoop(id, true);
+            savePersistentState();
+            return;
+        }
 
         if (sectionLoopMode === "single" && selectedLoopId !== id) {
             const current = getSelectedLoop();
@@ -610,6 +625,7 @@
         sectionLoopMode = sectionLoopMode === "off" ? "all" :
             (sectionLoopMode === "all" ? "single" : "off");
         sectionLoopModeUserSet = true;
+        sectionLoopModeManual = true;
         sectionLoopsEnabled = sectionLoopMode !== "off";
         if (sectionLoopMode === "all") {
             // Start each selection cycle at its first eligible loop.
@@ -3095,6 +3111,7 @@
         sectionLoopMode = "off";
         sectionLoopsEnabled = false;
         sectionLoopModeUserSet = false;
+        sectionLoopModeManual = false;
         pendingLoopStart = null;
 
         // Reset general playback preferences.
