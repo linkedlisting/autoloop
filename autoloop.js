@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Auto-Scaler (top & bottom) 3
 // @namespace    http://tampermonkey.net/
-// @version      7.43
+// @version      7.44
 // @downloadURL  https://raw.githubusercontent.com/linkedlisting/autoloop/main/autoloop.js
 // @homepageURL  https://github.com/linkedlisting/autoloop
 // @description  Auto-fit images/videos. Persistent loop chapters with per-loop speed and zoom, Shift+click a timeline loop range to switch to it, draggable transparent timeline, Shift+wheel frame stepping, and Shift+F5 reset that preserves loop chapters.
@@ -851,7 +851,7 @@
             "left:140px; right:58px; top:4px; height:14px; color:#fff; font:10px/14px sans-serif; text-align:center; pointer-events:none;");
 
         const selectionActions = make(box,
-            "left:8px; top:1px; height:18px; display:flex; align-items:center; gap:4px;");
+            "left:8px; top:22px; height:18px; display:flex; align-items:center; gap:4px;");
         const makeSelectionButton = (text, title, onClick) => {
             const button = document.createElement("button");
             button.type = "button";
@@ -876,6 +876,11 @@
             "Clear every loop tab checkbox. With none checked, all loops play.",
             () => setAllLoopSelection(false)
         );
+
+        // Put both bulk-selection controls immediately to the left of the tabs.
+        // Measure the actual rendered button group so the tabs never overlap it.
+        const selectionActionsWidth = selectionActions.getBoundingClientRect().width;
+        loopList.style.left = Math.ceil(selectionActionsWidth + 16) + "px";
 
         const exportButton = document.createElement("button");
         exportButton.type = "button";
