@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Auto-Scaler (top & bottom) 3
 // @namespace    http://tampermonkey.net/
-// @version      7.80
+// @version      7.81
 // @downloadURL  https://raw.githubusercontent.com/linkedlisting/autoloop/main/autoloop.js
 // @homepageURL  https://github.com/linkedlisting/autoloop
 // @description  Auto-fit images/videos. Persistent loop chapters with per-loop speed and zoom, Shift+click a timeline loop range to switch to it, draggable transparent timeline, Shift+wheel frame stepping, and Shift+F5 reset that preserves loop chapters.
@@ -1186,7 +1186,25 @@
                 )
             );
 
-            const time = ratio * media.duration;
+            let time = ratio * media.duration;
+
+            // Hold Ctrl while clicking or scrubbing to magnetically snap the
+            // playhead to the nearest start or end edge of any saved loop.
+            if (ev.ctrlKey && sectionLoops.length > 0) {
+                let nearestEdge = null;
+                let nearestDistance = Infinity;
+                for (const loop of sectionLoops) {
+                    for (const edge of [loop.start, loop.end]) {
+                        const distance = Math.abs(edge - time);
+                        if (distance < nearestDistance) {
+                            nearestDistance = distance;
+                            nearestEdge = edge;
+                        }
+                    }
+                }
+                if (nearestEdge !== null) time = nearestEdge;
+            }
+
             media.currentTime = time;
             lastFrameTime = time;
             frameStepBase = null;
