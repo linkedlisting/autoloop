@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Auto-Scaler (top & bottom) 3
 // @namespace    http://tampermonkey.net/
-// @version      7.57
+// @version      7.58
 // @downloadURL  https://raw.githubusercontent.com/linkedlisting/autoloop/main/autoloop.js
 // @homepageURL  https://github.com/linkedlisting/autoloop
 // @description  Auto-fit images/videos. Persistent loop chapters with per-loop speed and zoom, Shift+click a timeline loop range to switch to it, draggable transparent timeline, Shift+wheel frame stepping, and Shift+F5 reset that preserves loop chapters.
@@ -312,6 +312,26 @@
         const selected = sectionLoops.filter(loop => loop.sequenceSelected === true);
         const sequence = selected.length > 0 ? selected : sectionLoops;
         return sequence.slice().sort((a, b) => a.start - b.start || a.id - b.id);
+    }
+
+    // When playback mode is OFF, checkbox selection automatically chooses
+    // the matching mode: one checked loop repeats alone; multiple checked
+    // loops play as a sequence. Clearing all checks leaves mode OFF.
+    function syncLoopModeToSelection() {
+        if (sectionLoopMode !== "off") return;
+        const selected = sectionLoops.filter(loop => loop.sequenceSelected === true);
+        if (selected.length === 0) return;
+
+        sectionLoopMode = selected.length === 1 ? "single" : "all";
+        sectionLoopModeUserSet = true;
+        sectionLoopsEnabled = true;
+
+        if (selected.length === 1) {
+            selectedLoopId = selected[0].id;
+            lastLoopTime = selected[0].start;
+        } else {
+            selectFirstSequentialLoop(!media.paused);
+        }
     }
 
     function selectFirstSequentialLoop(resumePlayback) {
@@ -1153,6 +1173,8 @@
             loop.sequenceSelected = selected;
         }
 
+        syncLoopModeToSelection();
+
         if (sectionLoopMode === "all" && sectionLoops.length > 0) {
             // Keep playback aligned with the newly applied sequence selection.
             // With none checked, getSequentialLoops() intentionally includes all loops.
@@ -1266,6 +1288,7 @@
             include.addEventListener("change", ev => {
                 ev.stopPropagation();
                 loop.sequenceSelected = include.checked;
+                syncLoopModeToSelection();
                 if (sectionLoopMode === "all") {
                     // Rebuild the sequence from its first item after every
                     // checkbox change. With none checked, getSequentialLoops()
