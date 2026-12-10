@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Auto-Scaler (top & bottom) 3
 // @namespace    http://tampermonkey.net/
-// @version      7.70
+// @version      7.71
 // @downloadURL  https://raw.githubusercontent.com/linkedlisting/autoloop/main/autoloop.js
 // @homepageURL  https://github.com/linkedlisting/autoloop
 // @description  Auto-fit images/videos. Persistent loop chapters with per-loop speed and zoom, Shift+click a timeline loop range to switch to it, draggable transparent timeline, Shift+wheel frame stepping, and Shift+F5 reset that preserves loop chapters.
@@ -1075,10 +1075,41 @@
             ["all", "↻", "LOOP SELECTION: checked clips in sequence"],
             ["single", "↺", "LOOP SELECTED: repeat active clip"]
         ].forEach(([mode, glyph, title]) => {
-            const icon = document.createElement("span");
+            const icon = document.createElement("button");
+            icon.type = "button";
             icon.textContent = glyph;
-            icon.title = title;
-            icon.style.cssText = "display:inline-flex; align-items:center; justify-content:center; min-width:10px; height:14px; color:#777; font: bold 13px/14px sans-serif; opacity:.55;";
+            icon.title = title + " (click to select)";
+            icon.setAttribute("aria-label", title);
+            icon.style.cssText = "display:inline-flex; align-items:center; justify-content:center; min-width:16px; height:16px; padding:0; border:0; border-radius:3px; background:transparent; color:#777; font: bold 13px/14px sans-serif; opacity:.55; cursor:pointer;";
+            icon.addEventListener("click", ev => {
+                ev.preventDefault();
+                ev.stopPropagation();
+                if (sectionLoops.length === 0 && mode !== "off") {
+                    showToast("Create a loop first (X/9 = start, C/6 = end)");
+                    return;
+                }
+                sectionLoopMode = mode;
+                sectionLoopsEnabled = mode !== "off";
+                sectionLoopModeUserSet = mode !== "off";
+                sectionLoopModeManual = mode !== "off";
+                if (mode === "single" && !getSelectedLoop() && sectionLoops.length) {
+                    selectedLoopId = sectionLoops[0].id;
+                }
+                if (mode === "all" && !sectionLoops.some(loop => loop.sequenceSelected)) {
+                    // With no explicit checkbox selection, all saved loops form the sequence.
+                    sectionLoops.forEach(loop => { loop.sequenceSelected = false; });
+                }
+                if (mode === "single") {
+                    const active = getSelectedLoop();
+                    if (active) lastLoopTime = active.start;
+                } else if (mode === "all") {
+                    selectFirstSequentialLoop(!media.paused);
+                }
+                updateTimeline();
+                savePersistentState();
+                showToast("Section looping: " + (mode === "off" ? "OFF" :
+                    mode === "single" ? "LOOP SELECTED" : "LOOP SELECTION"));
+            });
             modeIconGroup.appendChild(icon);
             modeIcons[mode] = icon;
         });
