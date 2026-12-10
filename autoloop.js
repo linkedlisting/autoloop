@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Auto-Scaler (top & bottom) 3
 // @namespace    http://tampermonkey.net/
-// @version      7.41
+// @version      7.42
 // @downloadURL  https://raw.githubusercontent.com/linkedlisting/autoloop/main/autoloop.js
 // @homepageURL  https://github.com/linkedlisting/autoloop
 // @description  Auto-fit images/videos. Persistent loop chapters with per-loop speed and zoom, Shift+click a timeline loop range to switch to it, draggable transparent timeline, Shift+wheel frame stepping, and Shift+F5 reset that preserves loop chapters.
@@ -1045,7 +1045,7 @@
             (timeline.loopList.clientWidth - Math.max(0, sectionLoops.length - 1) * tabGap) /
             Math.max(1, sectionLoops.length)));
         const chipFontSize = Math.max(6, Math.min(10, 5 + widthPerTab / 21));
-        const checkboxSize = Math.max(6, Math.min(10, chipFontSize));
+        const checkboxSize = 8; // approximately half the 17px tab height
         sectionLoops.forEach((loop, index) => {
             const chip = document.createElement("div");
             const isSelected = loop.id === selectedLoopId;
