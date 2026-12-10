@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Auto-Scaler (top & bottom) 3
 // @namespace    http://tampermonkey.net/
-// @version      7.35
+// @version      7.36
 // @downloadURL  https://raw.githubusercontent.com/linkedlisting/autoloop/main/autoloop.js
 // @homepageURL  https://github.com/linkedlisting/autoloop
 // @description  Auto-fit images/videos. Persistent loop chapters with per-loop speed and zoom, Shift+click a timeline loop range to switch to it, draggable transparent timeline, Shift+wheel frame stepping, and Shift+F5 reset that preserves loop chapters.
@@ -578,7 +578,26 @@
         });
     }
 
-    async function exportSelectedSections(sourceFile) {
+    function sanitizeExportBaseName(value) {
+        const cleaned = String(value || "")
+            .trim()
+            .replace(/[<>:"/\\|?*\x00-\x1F]/g, "_")
+            .replace(/[. ]+$/g, "")
+            .slice(0, 100);
+        return cleaned || "autoloop";
+    }
+
+    function getDefaultExportBaseName() {
+        let path = "";
+        try {
+            path = new URL(media.currentSrc || media.src || location.href, location.href).pathname;
+            path = decodeURIComponent(path.split("/").pop() || "");
+        } catch (_) {}
+        const withoutExtension = path.replace(/\.[^.]+$/, "");
+        return sanitizeExportBaseName(withoutExtension || "autoloop");
+    }
+
+    async function exportSelectedSections(sourceFile, baseName) {
         if (exportBusy) return;
         const loops = getSequentialLoops();
         if (!loops.length) {
@@ -586,6 +605,7 @@
             return;
         }
         if (!sourceFile) return;
+        baseName = sanitizeExportBaseName(baseName);
 
         exportBusy = true;
         if (timeline?.exportButton) {
@@ -616,7 +636,7 @@
 
             for (let i = 0; i < loops.length; i++) {
                 const loop = loops[i];
-                const outputName = "section-" + pad(i + 1) + ".mp4";
+                const outputName = baseName + "-" + pad(i + 1) + ".mp4";
                 const duration = Math.max(0, loop.end - loop.start);
                 if (duration <= 0) continue;
 
@@ -647,7 +667,7 @@
             const url = URL.createObjectURL(archive);
             const anchor = document.createElement("a");
             anchor.href = url;
-            anchor.download = "autoloop-sections.zip";
+            anchor.download = baseName + ".zip";
             document.body.appendChild(anchor);
             anchor.click();
             anchor.remove();
@@ -674,17 +694,67 @@
             showToast("Create at least one section before exporting");
             return;
         }
-        const picker = document.createElement("input");
-        picker.type = "file";
-        picker.accept = "video/*,.mp4,.mkv,.webm,.mov,.avi,.ogv";
-        picker.style.display = "none";
-        picker.addEventListener("change", () => {
-            const file = picker.files && picker.files[0];
-            picker.remove();
-            if (file) exportSelectedSections(file);
-        }, { once: true });
-        document.body.appendChild(picker);
-        picker.click();
+
+        // Ask for the common filename prefix before opening the source picker.
+        const backdrop = document.createElement("div");
+        backdrop.style.cssText = "position:fixed; inset:0; z-index:2147483647; display:flex; align-items:center; justify-content:center; padding:16px; box-sizing:border-box; background:rgba(0,0,0,.72);";
+        const panel = document.createElement("div");
+        panel.style.cssText = "width:min(360px,100%); box-sizing:border-box; padding:16px; border:1px solid #777; border-radius:8px; background:#171717; color:#fff; font:13px/1.4 sans-serif; box-shadow:0 8px 32px rgba(0,0,0,.55);";
+        const heading = document.createElement("div");
+        heading.textContent = "Export loop clips";
+        heading.style.cssText = "font-size:15px; font-weight:bold; margin-bottom:12px;";
+        const label = document.createElement("label");
+        label.textContent = "Filename base";
+        label.style.cssText = "display:block; margin-bottom:5px;";
+        const nameInput = document.createElement("input");
+        nameInput.type = "text";
+        nameInput.value = getDefaultExportBaseName();
+        nameInput.maxLength = 100;
+        nameInput.spellcheck = false;
+        nameInput.style.cssText = "width:100%; box-sizing:border-box; padding:8px; border:1px solid #888; border-radius:4px; background:#292929; color:#fff; font:13px sans-serif;";
+        const help = document.createElement("div");
+        help.textContent = "Clips will be named " + nameInput.value + "-01.mp4, " + nameInput.value + "-02.mp4, etc. The ZIP uses the same base name.";
+        help.style.cssText = "margin-top:7px; color:#bbb; font-size:11px;";
+        nameInput.addEventListener("input", () => {
+            const base = sanitizeExportBaseName(nameInput.value);
+            help.textContent = "Clips will be named " + base + "-01.mp4, " + base + "-02.mp4, etc. The ZIP uses the same base name.";
+        });
+        const actions = document.createElement("div");
+        actions.style.cssText = "display:flex; justify-content:flex-end; gap:8px; margin-top:16px;";
+        const makeButton = (text, primary) => {
+            const button = document.createElement("button");
+            button.type = "button";
+            button.textContent = text;
+            button.style.cssText = "padding:7px 10px; border:1px solid " + (primary ? "#8ab4f8" : "#888") + "; border-radius:4px; background:" + (primary ? "#24528c" : "#303030") + "; color:#fff; font:12px sans-serif; cursor:pointer;";
+            return button;
+        };
+        const cancel = makeButton("CANCEL", false);
+        const continueButton = makeButton("CHOOSE FILE & EXPORT", true);
+        cancel.addEventListener("click", () => backdrop.remove());
+        continueButton.addEventListener("click", () => {
+            const baseName = sanitizeExportBaseName(nameInput.value);
+            backdrop.remove();
+            const picker = document.createElement("input");
+            picker.type = "file";
+            picker.accept = "video/*,.mp4,.mkv,.webm,.mov,.avi,.ogv";
+            picker.style.display = "none";
+            picker.addEventListener("change", () => {
+                const file = picker.files && picker.files[0];
+                picker.remove();
+                if (file) exportSelectedSections(file, baseName);
+            }, { once: true });
+            document.body.appendChild(picker);
+            picker.click();
+        });
+        actions.append(cancel, continueButton);
+        panel.append(heading, label, nameInput, help, actions);
+        backdrop.appendChild(panel);
+        backdrop.addEventListener("click", ev => {
+            if (ev.target === backdrop) backdrop.remove();
+        });
+        document.body.appendChild(backdrop);
+        nameInput.focus();
+        nameInput.select();
     }
 
     function createTimeline() {
