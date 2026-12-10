@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Auto-Scaler (top & bottom) 3
 // @namespace    http://tampermonkey.net/
-// @version      7.63
+// @version      7.64
 // @downloadURL  https://raw.githubusercontent.com/linkedlisting/autoloop/main/autoloop.js
 // @homepageURL  https://github.com/linkedlisting/autoloop
 // @description  Auto-fit images/videos. Persistent loop chapters with per-loop speed and zoom, Shift+click a timeline loop range to switch to it, draggable transparent timeline, Shift+wheel frame stepping, and Shift+F5 reset that preserves loop chapters.
@@ -1817,7 +1817,7 @@
         lastFrameStepDirection = direction;
     }
 
-    function stepFramesFromWheel(delta, deltaMode) {
+    function stepFramesFromWheel(delta, deltaMode, framesPerNotch = 1) {
         let amount = Math.abs(delta);
 
         if (deltaMode === 1) amount *= 40;
@@ -1836,9 +1836,10 @@
         frameWheelAccumulator += amount;
         if (frameWheelAccumulator < FRAME_WHEEL_DELTA) return;
 
-        // Do not turn a single high-delta event into a multi-frame jump.
+        // One recognized wheel notch advances one frame normally, or several
+        // frames when Ctrl is held with Shift for faster frame scrubbing.
         frameWheelAccumulator = 0;
-        stepFrame(direction, false, 1);
+        stepFrame(direction, false, framesPerNotch);
     }
 
     //-------------------------------------------------------
@@ -2710,10 +2711,10 @@
         // With Shift held, some browsers report the wheel as deltaX instead of deltaY.
         const delta = ev.deltaY !== 0 ? ev.deltaY : ev.deltaX;
 
-        // Shift always steps exactly one frame per recognized wheel notch,
-        // including Ctrl+Shift and Alt+Shift combinations.
+        // Shift+wheel steps one frame per notch. Ctrl+Shift+wheel skips
+        // five frames per notch for faster scrubbing; Alt+Shift stays single-frame.
         if (isVideo && ev.shiftKey) {
-            stepFramesFromWheel(delta, ev.deltaMode);
+            stepFramesFromWheel(delta, ev.deltaMode, ev.ctrlKey ? 5 : 1);
             ev.preventDefault();
             return;
         }
