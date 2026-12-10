@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Auto-Scaler (top & bottom) 3
 // @namespace    http://tampermonkey.net/
-// @version      7.48
+// @version      7.49
 // @downloadURL  https://raw.githubusercontent.com/linkedlisting/autoloop/main/autoloop.js
 // @homepageURL  https://github.com/linkedlisting/autoloop
 // @description  Auto-fit images/videos. Persistent loop chapters with per-loop speed and zoom, Shift+click a timeline loop range to switch to it, draggable transparent timeline, Shift+wheel frame stepping, and Shift+F5 reset that preserves loop chapters.
@@ -815,6 +815,12 @@
             continueButton.textContent = "OPENING SAVE DIALOG…";
             try {
                 saveHandle = await window.showSaveFilePicker({
+                    // A fixed picker ID lets the browser remember the user's
+                    // export folder. Explicit startIn avoids Linux desktop
+                    // portal backends receiving only a bare filename as the
+                    // default path, which can leave the Save As name field blank.
+                    id: "autoloop-section-export",
+                    startIn: "downloads",
                     suggestedName: baseName + ".zip",
                     types: [{
                         description: "ZIP archive",
