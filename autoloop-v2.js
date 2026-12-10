@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Auto-Scaler V2 (top & bottom)
 // @namespace    http://tampermonkey.net/
-// @version      1.1.0
+// @version      1.1.1
 // @downloadURL  https://raw.githubusercontent.com/linkedlisting/autoloop/main/autoloop-v2.js
 // @updateURL    https://raw.githubusercontent.com/linkedlisting/autoloop/main/autoloop-v2.js
 // @homepageURL  https://github.com/linkedlisting/autoloop
