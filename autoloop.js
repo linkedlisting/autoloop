@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Auto-Scaler (top & bottom) 3
 // @namespace    http://tampermonkey.net/
-// @version      7.73
+// @version      7.74
 // @downloadURL  https://raw.githubusercontent.com/linkedlisting/autoloop/main/autoloop.js
 // @homepageURL  https://github.com/linkedlisting/autoloop
 // @description  Auto-fit images/videos. Persistent loop chapters with per-loop speed and zoom, Shift+click a timeline loop range to switch to it, draggable transparent timeline, Shift+wheel frame stepping, and Shift+F5 reset that preserves loop chapters.
@@ -682,6 +682,7 @@
     const OVERLAY_SHOW_MS = 1000;
     const MOVE_GAP_MS = 300;
     let overlayOn = storedState?.overlayOn === true;
+    let loopOverlayVisible = true;
     let overlaysIdle = false;
     let hideTimer = null;
     let pointerHeld = false;
@@ -692,8 +693,8 @@
         media.controls = overlayOn && !idle;
         if (timeline?.box) {
             timeline.box.style.transition = "opacity 180ms ease";
-            timeline.box.style.opacity = idle ? "0" : "1";
-            timeline.box.style.pointerEvents = idle ? "none" : "auto";
+            timeline.box.style.opacity = idle || !loopOverlayVisible ? "0" : "1";
+            timeline.box.style.pointerEvents = idle || !loopOverlayVisible ? "none" : "auto";
         }
         if (isMediaReady()) scaleMedia();
     }
@@ -1334,7 +1335,7 @@
         if (!timeline) {
             createTimeline();
         }
-        timeline.box.style.display = "block";
+        timeline.box.style.display = loopOverlayVisible ? "block" : "none";
 
         const r = media.getBoundingClientRect();
         const left = Math.max(0, r.left) + 8;
@@ -1849,24 +1850,16 @@
     }
 
     //-------------------------------------------------------
-    // Video only: overlay (native controls) and loop toggles
+    // Video only: N toggles the custom loop timeline, not native controls.
     //-------------------------------------------------------
     function toggleOverlay() {
-        overlayOn = !overlayOn;
-        media.controls = overlayOn;
-        schedulePersistentSave();
-        showToast("Overlay: " + (media.controls ? "ON" : "OFF"));
-
-        // Toggling the controls makes the browser re-layout the video; make
-        // sure our size/position survive that (next frame + a bit later,
-        // in case the browser applies its own styles asynchronously).
-        const restore = () => {
-            if (!isMediaReady()) return;
-            applyBaseStyle();
-            scaleMedia();
-        };
-        requestAnimationFrame(restore);
-        setTimeout(restore, 150);
+        loopOverlayVisible = !loopOverlayVisible;
+        if (timeline?.box) {
+            timeline.box.style.display = loopOverlayVisible ? "block" : "none";
+            timeline.box.style.opacity = loopOverlayVisible && !overlaysIdle ? "1" : "0";
+            timeline.box.style.pointerEvents = loopOverlayVisible && !overlaysIdle ? "auto" : "none";
+        }
+        showToast("Loop overlay: " + (loopOverlayVisible ? "ON" : "OFF"));
     }
 
     function toggleLoop() {
@@ -2256,7 +2249,7 @@
             ["Ctrl + double ← / →", "Volume 0 / max"],
             ["← → (overlay off)", "Seek " + SEEK_STEP + " s (Shift: " + SEEK_STEP_SHORT + " s)"],
             [", .", "Previous / next frame"],
-            ["N", "Overlay on/off"],
+            ["N", "Loop timeline overlay on/off"],
             ["L", "Whole-video loop on/off"],
             ["X / 9, then C / 6", "Create a loop; C/6 again starts the next one 1 frame later"],
             ["Click loop chip", "Select loop; apply its own speed and zoom"],
@@ -2626,7 +2619,7 @@
         ) {
             const key = ev.key.toLowerCase();
 
-            // N: toggle overlay (native controls)
+            // N: toggle the custom loop timeline overlay
             if (key === "n") {
                 if (!ev.repeat) toggleOverlay();
                 ev.preventDefault();
