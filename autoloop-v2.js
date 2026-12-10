@@ -1,10 +1,11 @@
 // ==UserScript==
 // @name         Auto-Scaler V2 (top & bottom)
 // @namespace    http://tampermonkey.net/
-// @version      1.0.0
+// @version      1.1.0
 // @downloadURL  https://raw.githubusercontent.com/linkedlisting/autoloop/main/autoloop-v2.js
+// @updateURL    https://raw.githubusercontent.com/linkedlisting/autoloop/main/autoloop-v2.js
 // @homepageURL  https://github.com/linkedlisting/autoloop
-// @description  Independent V2 development copy of Auto-Scaler. Auto-fit images/videos. Persistent loop chapters with per-loop speed and zoom, Shift+click a timeline loop range to switch to it, draggable transparent timeline, Shift+wheel frame stepping, and Shift+F5 reset that preserves loop chapters.
+// @description  Auto-fit and stabilize videos by tracking a selected high-contrast image feature. Persistent loop chapters, per-loop speed and zoom, Shift+wheel frame stepping, and Shift+F5 reset.
 // @match        *://*/*
 // @match        *://*/*.jpg
 // @match        *://*/*.jpeg
@@ -514,6 +515,25 @@
     //-------------------------------------------------------
     let timeline = null;
 
+    // Point-based video stabilizer. No face/object recognition is used:
+    // the user clicks a high-contrast image detail and local patch matching
+    // follows that detail while the crop is shifted to keep it centered.
+    let stabilizerSelecting = false;
+    let stabilizerEnabled = false;
+    let stabilizerLost = false;
+    let stabilizerCanvas = null;
+    let stabilizerContext = null;
+    let stabilizerPoint = null;
+    let stabilizerSmoothPoint = null;
+    let stabilizerTemplate = null;
+    let stabilizerLastMediaTime = -1;
+    const STABILIZER_MAX_FRAME_DIMENSION = 480;
+    const STABILIZER_PATCH_OFFSETS = [-6, -4, -2, 0, 2, 4, 6];
+    const STABILIZER_FEATURE_SEARCH_RADIUS = 10;
+    const STABILIZER_TRACK_SEARCH_RADIUS = 34;
+    const STABILIZER_SEARCH_STEP = 2;
+    const STABILIZER_MIN_MATCH = 0.55;
+
     const OVERLAY_HIDE_MS = 2000;
     const OVERLAY_SHOW_MS = 2000;
     const MOVE_GAP_MS = 300;
@@ -912,6 +932,19 @@
             chooseSourceForExport();
         });
         box.appendChild(exportButton);
+
+        const stabilizerButton = document.createElement("button");
+        stabilizerButton.type = "button";
+        stabilizerButton.textContent = "STABILIZE";
+        stabilizerButton.title = "Select a high-contrast detail in the video to keep it centered";
+        stabilizerButton.style.cssText = "position:absolute; right:70px; top:0; z-index:10; padding:2px 6px; border:1px solid #aaa; border-radius:3px; background:rgba(20,20,20,.85); color:#fff; font:9px/14px sans-serif; cursor:pointer;";
+        stabilizerButton.addEventListener("click", ev => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            toggleStabilizer();
+        });
+        box.appendChild(stabilizerButton);
+
         const track = make(box, "left:10px; right:10px; top:42px; bottom:0; cursor:pointer; touch-action:none;");
         make(track, "left:0; right:0; top:10px; height:4px; background:rgba(220,220,220,0.65); border-radius:3px;");
         const segments = make(track, "left:0; right:0; top:0; bottom:0; pointer-events:none;");
@@ -921,7 +954,8 @@
             "z-index:6; cursor:ew-resize; touch-action:none; pointer-events:none;");
         const handle = color => make(track,
             "top:1px; width:10px; margin-left:-5px; height:22px; border-radius:3px; cursor:ew-resize; touch-action:none; z-index:5; background:" + color + ";");
-        timeline = { box, loopList, status, selectAllButton, deselectAllButton, exportButton, track, segments, head, start: handle("#3c6"), end: handle("#e55") };
+        timeline = { box, loopList, status, selectAllButton, deselectAllButton, exportButton, stabilizerButton, track, segments, head, start: handle("#3c6"), end: handle("#e55") };
+        updateStabilizerButton();
 
         // Ctrl+wheel over the loop tabs selects the previous/next tab instead
         // of zooming the video. The normal Ctrl+wheel zoom remains active elsewhere.
@@ -1300,7 +1334,12 @@
             // Fallback: poll at display refresh rate rather than relying only
             // on the much less frequent timeupdate event.
             const pollLoopBoundary = () => {
-                if (!media.paused) enforceLoop(media.currentTime);
+                if (!media.paused) {
+                    enforceLoop(media.currentTime);
+                    if (Math.abs(media.currentTime - stabilizerLastMediaTime) > 0.0005) {
+                        updateStabilizerFrame();
+                    }
+                }
                 requestAnimationFrame(pollLoopBoundary);
             };
             requestAnimationFrame(pollLoopBoundary);
@@ -1319,6 +1358,7 @@
             prevFrame = { presented: meta.presentedFrames, mediaTime: meta.mediaTime };
             enforceLoop(meta.mediaTime);
             updatePlayhead();
+            updateStabilizerFrame();
             media.requestVideoFrameCallback(onFrame);
         };
         media.requestVideoFrameCallback(onFrame);
@@ -1575,6 +1615,254 @@
             el.remove();
             if (toastEl === el) toastEl = null;
         }, 900);
+    }
+
+    //-------------------------------------------------------
+    // Video point stabilizer: track a user-selected high-contrast patch
+    //-------------------------------------------------------
+    function updateStabilizerButton() {
+        if (!timeline?.stabilizerButton) return;
+        const button = timeline.stabilizerButton;
+        button.textContent = stabilizerSelecting ? "CLICK FEATURE" :
+            (stabilizerEnabled ? "STOP STABILIZER" : "STABILIZE");
+        button.style.borderColor = stabilizerEnabled || stabilizerSelecting ? "#7fda91" : "#aaa";
+        button.style.background = stabilizerEnabled || stabilizerSelecting
+            ? "rgba(25,75,38,.95)" : "rgba(20,20,20,.85)";
+        button.title = stabilizerSelecting
+            ? "Click a detailed, high-contrast feature in the video"
+            : (stabilizerEnabled
+                ? "Stop point tracking"
+                : "Select a high-contrast detail (for example, an eye, nose edge, or clothing detail) to keep centered");
+    }
+
+    function resetStabilizer() {
+        stabilizerSelecting = false;
+        stabilizerEnabled = false;
+        stabilizerLost = false;
+        stabilizerTemplate = null;
+        stabilizerPoint = null;
+        stabilizerSmoothPoint = null;
+        stabilizerLastMediaTime = -1;
+        updateStabilizerButton();
+    }
+
+    function toggleStabilizer() {
+        if (!isVideo) {
+            showToast("Stabilizer is available for videos");
+            return;
+        }
+        if (stabilizerEnabled || stabilizerSelecting) {
+            resetStabilizer();
+            showToast("Stabilizer off");
+            return;
+        }
+        if (!isMediaReady()) {
+            showToast("Wait until the video is ready");
+            return;
+        }
+        stabilizerEnabled = false;
+        stabilizerSelecting = true;
+        stabilizerLost = false;
+        updateStabilizerButton();
+        showToast("Click a high-contrast detail to lock onto it");
+    }
+
+    function createStabilizerFrame() {
+        if (!stabilizerCanvas) {
+            stabilizerCanvas = document.createElement("canvas");
+            stabilizerContext = stabilizerCanvas.getContext("2d", { willReadFrequently: true });
+        }
+        const sourceW = getMediaWidth();
+        const sourceH = getMediaHeight();
+        const scale = Math.min(1, STABILIZER_MAX_FRAME_DIMENSION / Math.max(sourceW, sourceH));
+        const width = Math.max(1, Math.round(sourceW * scale));
+        const height = Math.max(1, Math.round(sourceH * scale));
+        if (stabilizerCanvas.width !== width || stabilizerCanvas.height !== height) {
+            stabilizerCanvas.width = width;
+            stabilizerCanvas.height = height;
+        }
+        stabilizerContext.drawImage(media, 0, 0, width, height);
+        return stabilizerContext.getImageData(0, 0, width, height);
+    }
+
+    function stabilizerGrayFrame(imageData) {
+        const { data, width, height } = imageData;
+        const gray = new Uint8Array(width * height);
+        for (let p = 0, i = 0; p < gray.length; p++, i += 4) {
+            gray[p] = (data[i] * 77 + data[i + 1] * 150 + data[i + 2] * 29) >> 8;
+        }
+        return { gray, width, height };
+    }
+
+    function sampleStabilizerPatch(gray, width, height, x, y) {
+        const values = new Float32Array(STABILIZER_PATCH_OFFSETS.length ** 2);
+        let index = 0;
+        let sum = 0;
+        for (const oy of STABILIZER_PATCH_OFFSETS) {
+            for (const ox of STABILIZER_PATCH_OFFSETS) {
+                const px = Math.round(x + ox);
+                const py = Math.round(y + oy);
+                if (px < 1 || py < 1 || px >= width - 1 || py >= height - 1) return null;
+                const value = gray[py * width + px];
+                values[index++] = value;
+                sum += value;
+            }
+        }
+        const mean = sum / values.length;
+        let variance = 0;
+        for (let i = 0; i < values.length; i++) {
+            const centered = values[i] - mean;
+            values[i] = centered;
+            variance += centered * centered;
+        }
+        const std = Math.sqrt(variance / values.length);
+        if (std < 7) return { values, norm: 0, contrast: std };
+        let norm = 0;
+        for (let i = 0; i < values.length; i++) {
+            values[i] /= std;
+            norm += values[i] * values[i];
+        }
+        return { values, norm, contrast: std };
+    }
+
+    function chooseHighContrastPatch(frame, x, y) {
+        let best = null;
+        // Prefer the strongest local detail close to the click, not a semantic
+        // object such as a face. This is purely pixel-contrast based.
+        for (let oy = -STABILIZER_FEATURE_SEARCH_RADIUS; oy <= STABILIZER_FEATURE_SEARCH_RADIUS; oy += 2) {
+            for (let ox = -STABILIZER_FEATURE_SEARCH_RADIUS; ox <= STABILIZER_FEATURE_SEARCH_RADIUS; ox += 2) {
+                const candidate = sampleStabilizerPatch(
+                    frame.gray, frame.width, frame.height, x + ox, y + oy
+                );
+                if (candidate && candidate.norm > 0 &&
+                    (!best || candidate.contrast > best.patch.contrast)) {
+                    best = { x: x + ox, y: y + oy, patch: candidate };
+                }
+            }
+        }
+        return best;
+    }
+
+    function selectStabilizerPoint(clientX, clientY) {
+        try {
+            const rect = media.getBoundingClientRect();
+            const frame = stabilizerGrayFrame(createStabilizerFrame());
+            const x = (clientX - rect.left) / Math.max(1, rect.width) * frame.width;
+            const y = (clientY - rect.top) / Math.max(1, rect.height) * frame.height;
+            if (x < 0 || y < 0 || x >= frame.width || y >= frame.height) return;
+
+            const feature = chooseHighContrastPatch(frame, x, y);
+            if (!feature) {
+                showToast("That area is too flat; select a sharper edge or detail");
+                return;
+            }
+
+            // Convert the selected frame location to the source video's pixels.
+            stabilizerPoint = {
+                x: feature.x * getMediaWidth() / frame.width,
+                y: feature.y * getMediaHeight() / frame.height
+            };
+            stabilizerSmoothPoint = { x: feature.x, y: feature.y };
+            stabilizerTemplate = feature.patch;
+            stabilizerLost = false;
+            stabilizerEnabled = true;
+            stabilizerSelecting = false;
+            stabilizerLastMediaTime = media.currentTime;
+
+            // Free mode lets the crop move independently. Make sure the full
+            // viewport is covered so no empty edges appear while tracking.
+            switchToFreeMode();
+            const minimumFillZoom = Math.max(
+                window.innerWidth / getMediaWidth(),
+                window.innerHeight / getMediaHeight()
+            );
+            zoom = Math.min(20, Math.max(zoom, minimumFillZoom));
+            centerRestoredZoomOnFirstScale = false;
+            applyStabilizerPan();
+            scaleMedia();
+            updateStabilizerButton();
+            showToast("Locked onto high-contrast detail");
+        } catch (error) {
+            resetStabilizer();
+            console.warn("Auto-Scaler stabilizer could not sample this video", error);
+            showToast("Cannot sample video frames here (possibly cross-origin protected)");
+        }
+    }
+
+    function applyStabilizerPan() {
+        if (!stabilizerSmoothPoint || !isMediaReady()) return;
+        const sourceX = stabilizerSmoothPoint.x * getMediaWidth() / stabilizerCanvas.width;
+        const sourceY = stabilizerSmoothPoint.y * getMediaHeight() / stabilizerCanvas.height;
+        const desiredX = window.innerWidth / 2 - sourceX * zoom;
+        const desiredY = window.innerHeight / 2 - sourceY * zoom;
+        const minPanX = Math.min(0, window.innerWidth - getMediaWidth() * zoom);
+        const minPanY = Math.min(0, window.innerHeight - getMediaHeight() * zoom);
+        panX = Math.max(minPanX, Math.min(0, desiredX));
+        panY = Math.max(minPanY, Math.min(0, desiredY));
+        scaleMedia();
+    }
+
+    function updateStabilizerFrame() {
+        if (!stabilizerEnabled || !stabilizerTemplate || media.seeking || !isMediaReady()) return;
+        if (Math.abs(media.currentTime - stabilizerLastMediaTime) < 0.0005 && media.paused) return;
+
+        try {
+            const frame = stabilizerGrayFrame(createStabilizerFrame());
+            const previousX = stabilizerSmoothPoint.x;
+            const previousY = stabilizerSmoothPoint.y;
+            let best = null;
+
+            for (let oy = -STABILIZER_TRACK_SEARCH_RADIUS; oy <= STABILIZER_TRACK_SEARCH_RADIUS; oy += STABILIZER_SEARCH_STEP) {
+                for (let ox = -STABILIZER_TRACK_SEARCH_RADIUS; ox <= STABILIZER_TRACK_SEARCH_RADIUS; ox += STABILIZER_SEARCH_STEP) {
+                    const x = previousX + ox;
+                    const y = previousY + oy;
+                    const candidate = sampleStabilizerPatch(frame.gray, frame.width, frame.height, x, y);
+                    if (!candidate || candidate.norm <= 0) continue;
+
+                    let dot = 0;
+                    for (let i = 0; i < candidate.values.length; i++) {
+                        dot += stabilizerTemplate.values[i] * candidate.values[i];
+                    }
+                    const score = dot / Math.sqrt(stabilizerTemplate.norm * candidate.norm);
+                    if (!best || score > best.score) best = { x, y, score, candidate };
+                }
+            }
+
+            if (!best || best.score < STABILIZER_MIN_MATCH) {
+                if (!stabilizerLost) showToast("Stabilizer lost the feature — select it again");
+                stabilizerLost = true;
+                stabilizerLastMediaTime = media.currentTime;
+                updateStabilizerButton();
+                return;
+            }
+
+            stabilizerLost = false;
+            // Smooth small tracking jitter while keeping up with real movement.
+            stabilizerSmoothPoint.x += (best.x - stabilizerSmoothPoint.x) * 0.72;
+            stabilizerSmoothPoint.y += (best.y - stabilizerSmoothPoint.y) * 0.72;
+            stabilizerPoint = {
+                x: stabilizerSmoothPoint.x * getMediaWidth() / frame.width,
+                y: stabilizerSmoothPoint.y * getMediaHeight() / frame.height
+            };
+
+            // Slowly adapt the template only on a very confident match.
+            if (best.score > 0.82) {
+                const blended = new Float32Array(stabilizerTemplate.values.length);
+                let norm = 0;
+                for (let i = 0; i < blended.length; i++) {
+                    blended[i] = stabilizerTemplate.values[i] * 0.96 + best.candidate.values[i] * 0.04;
+                    norm += blended[i] * blended[i];
+                }
+                stabilizerTemplate = { values: blended, norm, contrast: best.candidate.contrast };
+            }
+
+            stabilizerLastMediaTime = media.currentTime;
+            applyStabilizerPan();
+        } catch (error) {
+            resetStabilizer();
+            console.warn("Auto-Scaler stabilizer stopped", error);
+            showToast("Stabilizer stopped: video pixels are not accessible");
+        }
     }
 
     //-------------------------------------------------------
@@ -2647,6 +2935,13 @@
     // Right-click without drag toggles constraint mode
     //-------------------------------------------------------
     media.addEventListener("mousedown", (ev) => {
+        if (stabilizerSelecting && ev.button === 0) {
+            ev.preventDefault();
+            ev.stopImmediatePropagation();
+            selectStabilizerPoint(ev.clientX, ev.clientY);
+            return;
+        }
+
         if (ev.button === 0 && !ev.altKey && !ev.ctrlKey) {
             clickCheck = null;
 
