@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Auto-Scaler (top & bottom) 3
 // @namespace    http://tampermonkey.net/
-// @version      7.45
+// @version      7.46
 // @downloadURL  https://raw.githubusercontent.com/linkedlisting/autoloop/main/autoloop.js
 // @homepageURL  https://github.com/linkedlisting/autoloop
 // @description  Auto-fit images/videos. Persistent loop chapters with per-loop speed and zoom, Shift+click a timeline loop range to switch to it, draggable transparent timeline, Shift+wheel frame stepping, and Shift+F5 reset that preserves loop chapters.
@@ -1103,7 +1103,7 @@
             (timeline.loopList.clientWidth - Math.max(0, sectionLoops.length - 1) * tabGap) /
             Math.max(1, sectionLoops.length)));
         const chipFontSize = Math.max(6, Math.min(10, 5 + widthPerTab / 21));
-        const checkboxSize = 8; // approximately half the 17px tab height
+        const checkboxSize = 10; // larger but still compact within the 17px tab height
         sectionLoops.forEach((loop, index) => {
             const chip = document.createElement("div");
             const isSelected = loop.id === selectedLoopId;
@@ -1128,7 +1128,10 @@
             include.setAttribute("aria-label", "Include loop " + (index + 1) + " in the playback sequence");
             include.style.cssText =
                 "flex:0 0 auto; width:" + checkboxSize + "px; height:" + checkboxSize +
-                "px; margin:0; padding:0; cursor:pointer; accent-color:#163;";
+                "px; margin:0; padding:0; cursor:pointer; border-radius:2px; " +
+                "accent-color:" + (include.checked ? "#00e5ff" : "#f4f4f4") + "; " +
+                "outline:" + (include.checked ? "1px solid #fff" : "1px solid #222") + "; " +
+                "outline-offset:0;";
 
             // The whole left-side checkbox area is a loop-selection hit target.
             // Clicking the checkbox itself still only changes sequence inclusion.
