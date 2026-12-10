@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Auto-Scaler (top & bottom) 3
 // @namespace    http://tampermonkey.net/
-// @version      7.59
+// @version      7.60
 // @downloadURL  https://raw.githubusercontent.com/linkedlisting/autoloop/main/autoloop.js
 // @homepageURL  https://github.com/linkedlisting/autoloop
 // @description  Auto-fit images/videos. Persistent loop chapters with per-loop speed and zoom, Shift+click a timeline loop range to switch to it, draggable transparent timeline, Shift+wheel frame stepping, and Shift+F5 reset that preserves loop chapters.
@@ -2283,6 +2283,20 @@
             zoom = scale;
             panX = (winW - w * zoom) / 2;
             panY = (winH - h * zoom) / 2;
+        } else if (constraintsEnabled) {
+            // Saved free-mode coordinates can belong to a previous viewport.
+            // Revalidate the restored zoom and pan against the current video
+            // dimensions and window before applying them, otherwise a reload
+            // can leave the video almost entirely outside the visible area.
+            const minZoom = getMinZoom();
+            if (zoom < minZoom) {
+                const centerX = winW / 2;
+                const centerY = winH / 2;
+                panX = centerX + (panX - centerX) * (minZoom / zoom);
+                panY = centerY + (panY - centerY) * (minZoom / zoom);
+                zoom = minZoom;
+            }
+            constrainPan();
         }
 
         if (isVideo) {
