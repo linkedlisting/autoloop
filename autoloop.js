@@ -1,7 +1,9 @@
 // ==UserScript==
 // @name         Auto-Scaler (top & bottom) 3
 // @namespace    http://tampermonkey.net/
-// @version      7.29
+// @version      7.30
+// @downloadURL  https://raw.githubusercontent.com/linkedlisting/autoloop/main/autoloop.js
+// @homepageURL  https://github.com/linkedlisting/autoloop
 // @description  Auto-fit images/videos. Persistent loop chapters with per-loop speed and zoom, Shift+click a timeline loop range to switch to it, draggable transparent timeline, Shift+wheel frame stepping, and Shift+F5 reset that preserves loop chapters.
 // @match        *://*/*
 // @match        *://*/*.jpg
