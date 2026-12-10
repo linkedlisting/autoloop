@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Auto-Scaler (top & bottom) 3
 // @namespace    http://tampermonkey.net/
-// @version      7.66
+// @version      7.67
 // @downloadURL  https://raw.githubusercontent.com/linkedlisting/autoloop/main/autoloop.js
 // @homepageURL  https://github.com/linkedlisting/autoloop
 // @description  Auto-fit images/videos. Persistent loop chapters with per-loop speed and zoom, Shift+click a timeline loop range to switch to it, draggable transparent timeline, Shift+wheel frame stepping, and Shift+F5 reset that preserves loop chapters.
@@ -1806,12 +1806,18 @@
     }
 
     // direction: +1 = faster, -1 = slower
-    function changeSpeed(direction) {
+    function changeSpeed(direction, applyToAllLoops = false) {
         if (boostSources.size > 0) return; // temporary boost is active
         const r = Math.round((media.playbackRate + direction * SPEED_STEP) * 100) / 100;
         media.playbackRate = Math.max(SPEED_MIN, Math.min(SPEED_MAX, r));
-        const activeLoop = getSelectedLoop();
-        if (activeLoop) activeLoop.speed = media.playbackRate;
+        if (applyToAllLoops) {
+            // Keyboard speed controls set a shared rate so selecting another
+            // saved clip does not silently restore its previous per-loop rate.
+            for (const loop of sectionLoops) loop.speed = media.playbackRate;
+        } else {
+            const activeLoop = getSelectedLoop();
+            if (activeLoop) activeLoop.speed = media.playbackRate;
+        }
         schedulePersistentSave();
         updateTimeline();
         showToast("Speed: " + media.playbackRate + "x");
@@ -2030,6 +2036,15 @@
         // V: boost while held
         if (ev.key.toLowerCase() === "v" && !ev.ctrlKey && !ev.altKey) {
             startBoost("v");
+            ev.preventDefault();
+            ev.stopPropagation();
+            return;
+        }
+
+        // Alt + Left/Right: adjust the shared playback speed for all saved clips.
+        if (ev.altKey && !ev.shiftKey && !ev.ctrlKey &&
+            (ev.key === "ArrowLeft" || ev.key === "ArrowRight")) {
+            changeSpeed(ev.key === "ArrowRight" ? 1 : -1, true);
             ev.preventDefault();
             ev.stopPropagation();
             return;
