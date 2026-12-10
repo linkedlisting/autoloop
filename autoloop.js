@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Auto-Scaler (top & bottom) 3
 // @namespace    http://tampermonkey.net/
-// @version      7.72
+// @version      7.73
 // @downloadURL  https://raw.githubusercontent.com/linkedlisting/autoloop/main/autoloop.js
 // @homepageURL  https://github.com/linkedlisting/autoloop
 // @description  Auto-fit images/videos. Persistent loop chapters with per-loop speed and zoom, Shift+click a timeline loop range to switch to it, draggable transparent timeline, Shift+wheel frame stepping, and Shift+F5 reset that preserves loop chapters.
@@ -1368,15 +1368,20 @@
         }
 
         timeline.loopList.replaceChildren();
+        // Present tabs in timeline order, independent of the order in which
+        // their loops were originally created.
+        const orderedLoops = sectionLoops.slice().sort((a, b) =>
+            a.start - b.start || a.end - b.end || a.id - b.id
+        );
         // Keep tabs compact when there are only a few loops, then let flexbox
         // shrink every tab evenly to fit the available on-screen timeline width.
         const tabGap = 3;
         const widthPerTab = Math.min(104, Math.max(0,
-            (timeline.loopList.clientWidth - Math.max(0, sectionLoops.length - 1) * tabGap) /
-            Math.max(1, sectionLoops.length)));
+            (timeline.loopList.clientWidth - Math.max(0, orderedLoops.length - 1) * tabGap) /
+            Math.max(1, orderedLoops.length)));
         const chipFontSize = Math.max(6, Math.min(10, 5 + widthPerTab / 21));
         const checkboxSize = 10; // larger but still compact within the 17px tab height
-        sectionLoops.forEach((loop, index) => {
+        orderedLoops.forEach((loop, index) => {
             const chip = document.createElement("div");
             const isSelected = loop.id === selectedLoopId;
             chip.style.cssText =
@@ -1465,7 +1470,17 @@
         });
 
         timeline.segments.replaceChildren();
-        sectionLoops.forEach((loop, index) => {
+        // Assign overlapping intervals to separate vertical lanes, as in a
+        // multitrack editor. Reuse a lane as soon as its previous loop ends.
+        const laneEnds = [];
+        const loopLanes = orderedLoops.map(loop => {
+            let lane = laneEnds.findIndex(end => end <= loop.start);
+            if (lane < 0) lane = laneEnds.length;
+            laneEnds[lane] = loop.end;
+            return { loop, lane };
+        });
+        const laneHeight = 22 / Math.max(1, laneEnds.length);
+        loopLanes.forEach(({ loop, lane }, index) => {
             // The whole loop interval is a transparent hit target, making
             // Shift+click easy even though the visible colored bar is narrow.
             // A normal click still bubbles to the timeline and scrubs the playhead.
@@ -1479,16 +1494,17 @@
                 "left:" + start + "%; width:" + width +
                 "%; min-width:6px; box-sizing:border-box; " +
                 "background:transparent; pointer-events:auto; cursor:pointer; z-index:" +
-                (isSelected ? "3" : "1") + ";";
+                (isSelected ? "100" : String(lane + 1)) + ";";
 
             const visibleBar = document.createElement("div");
+            const barHeight = Math.max(2, laneHeight - 2);
+            const barTop = lane * laneHeight + (laneHeight - barHeight) / 2;
             visibleBar.style.cssText =
                 "position:absolute; left:0; right:0; " +
-                "top:" + (isSelected ? "7px" : "9px") +
-                "; height:" + (isSelected ? "10px" : "6px") +
-                "; border-radius:3px; background:" +
+                "top:" + barTop + "px; height:" + barHeight +
+                "px; border-radius:3px; background:" +
                 getLoopColor(index) + "; opacity:" +
-                (isSelected ? "1" : "0.65") +
+                (isSelected ? "1" : "0.75") +
                 "; pointer-events:none;";
 
             segment.appendChild(visibleBar);
