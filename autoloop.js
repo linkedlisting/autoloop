@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Auto-Scaler (top & bottom) 3
 // @namespace    http://tampermonkey.net/
-// @version      7.49
+// @version      7.50
 // @downloadURL  https://raw.githubusercontent.com/linkedlisting/autoloop/main/autoloop.js
 // @homepageURL  https://github.com/linkedlisting/autoloop
 // @description  Auto-fit images/videos. Persistent loop chapters with per-loop speed and zoom, Shift+click a timeline loop range to switch to it, draggable transparent timeline, Shift+wheel frame stepping, and Shift+F5 reset that preserves loop chapters.
@@ -32,7 +32,8 @@
 // @match        file://*/*.avi
 // @match        file://*/*.mkv
 // @run-at       document-end
-// @grant        none
+// @grant        GM_getValue
+// @grant        GM_setValue
 // ==/UserScript==
 
 (function () {
@@ -120,46 +121,101 @@
     //-------------------------------------------------------
     const PERSIST_KEY = "autoScalerState:v3:" + encodeURIComponent(location.href.split("#")[0]);
     let storedState = null;
+    const hasViolentmonkeyStorage =
+        typeof GM_getValue === "function" && typeof GM_setValue === "function";
 
-    try {
-        const raw = localStorage.getItem(PERSIST_KEY);
-        if (raw) storedState = JSON.parse(raw);
-    } catch (error) {
-        console.warn("Auto-Scaler: unable to read saved settings", error);
+    // Prefer Violentmonkey's extension storage. Unlike page localStorage, it
+    // survives Firefox's "clear site data on shutdown" setting and is scoped
+    // to this userscript rather than to the media page's website origin.
+    if (hasViolentmonkeyStorage) {
+        try {
+            const managerState = GM_getValue(PERSIST_KEY, null);
+            if (managerState && typeof managerState === "object") {
+                storedState = managerState;
+            } else if (typeof managerState === "string" && managerState) {
+                storedState = JSON.parse(managerState);
+            }
+        } catch (error) {
+            console.warn("Auto-Scaler: unable to read Violentmonkey storage", error);
+        }
+    }
+
+    // Migrate existing installations from localStorage on first run with this version.
+    if (!storedState) {
+        try {
+            const raw = localStorage.getItem(PERSIST_KEY);
+            if (raw) {
+                storedState = JSON.parse(raw);
+                if (storedState && hasViolentmonkeyStorage) {
+                    GM_setValue(PERSIST_KEY, storedState);
+                }
+            }
+        } catch (error) {
+            console.warn("Auto-Scaler: unable to read legacy saved settings", error);
+        }
     }
 
     let persistTimer = null;
     let lastPlayheadSaveAt = 0;
 
     function savePersistentState() {
+        const state = {
+            version: 4,
+            loops: Array.isArray(sectionLoops) ? sectionLoops.map(loop => ({
+                id: loop.id,
+                start: loop.start,
+                end: loop.end,
+                speed: loop.speed,
+                zoom: loop.zoom,
+                sequenceSelected: loop.sequenceSelected === true
+            })) : [],
+            selectedLoopId,
+            sectionLoopsEnabled: sectionLoopMode !== "off",
+            sectionLoopMode,
+            sectionLoopModeUserSet,
+            pendingLoopStart,
+            overlayOn,
+            nativeLoop: isVideo ? media.loop : null,
+            playbackRate: isVideo ? media.playbackRate : null,
+            volume: isVideo ? media.volume : null,
+            muted: isVideo ? media.muted : null,
+            currentTime: isVideo ? media.currentTime : null,
+            // Persist the complete view and constraint configuration too.
+            viewMode: mode,
+            constraintsEnabled,
+            constraintMode,
+            constraintModeAll,
+            lastConstraintMode,
+            constraintsFree,
+            savedConstraintsEnabled,
+            savedConstraintModeAll,
+            zoom,
+            panX,
+            panY
+        };
+
+        let savedByManager = false;
+        if (hasViolentmonkeyStorage) {
+            try {
+                GM_setValue(PERSIST_KEY, state);
+                savedByManager = true;
+            } catch (error) {
+                console.warn("Auto-Scaler: unable to save to Violentmonkey storage", error);
+            }
+        }
+
+        // Keep a page-local backup for migration and other userscript managers.
         try {
-            const state = {
-                version: 3,
-                loops: Array.isArray(sectionLoops) ? sectionLoops.map(loop => ({
-                    id: loop.id,
-                    start: loop.start,
-                    end: loop.end,
-                    speed: loop.speed,
-                    zoom: loop.zoom,
-                    sequenceSelected: loop.sequenceSelected === true
-                })) : [],
-                selectedLoopId,
-                sectionLoopsEnabled: sectionLoopMode !== "off",
-                sectionLoopMode,
-                sectionLoopModeUserSet,
-                pendingLoopStart,
-                overlayOn,
-                nativeLoop: isVideo ? media.loop : null,
-                playbackRate: isVideo ? media.playbackRate : null,
-                volume: isVideo ? media.volume : null,
-                muted: isVideo ? media.muted : null,
-                currentTime: isVideo ? media.currentTime : null,
-                // Zoom persists globally; pan, mode and constraints reset on reload.
-                zoom
-            };
             localStorage.setItem(PERSIST_KEY, JSON.stringify(state));
         } catch (error) {
-            console.warn("Auto-Scaler: unable to save settings", error);
+            if (!savedByManager) {
+                console.warn("Auto-Scaler: unable to save settings", error);
+            }
+        }
+
+        if (!savedByManager && !hasViolentmonkeyStorage) {
+            // localStorage fallback remains persistent unless Firefox clears
+            // this website's data when the browser exits.
         }
     }
 
@@ -170,6 +226,9 @@
 
     window.addEventListener("pagehide", savePersistentState);
     window.addEventListener("beforeunload", savePersistentState);
+    document.addEventListener("visibilitychange", () => {
+        if (document.hidden) savePersistentState();
+    });
 
     //-------------------------------------------------------
     // Frame tracking (video): which frame is on screen and how long a frame
@@ -1483,22 +1542,33 @@
 
     const hasSavedZoom = Number.isFinite(savedZoom) && savedZoom > 0;
 
-    let mode = hasSavedZoom ? 2 : 0;
-    let constraintsEnabled = true;
-    let constraintMode = window.innerHeight > window.innerWidth ? 0 : 1;
-    let constraintModeAll = false;
-    let lastConstraintMode = constraintMode;
-    let constraintsFree = false;
-    let savedConstraintsEnabled = true;
-    let savedConstraintModeAll = false;
+    const storedViewMode = storedState?.viewMode;
+    let mode = Number.isInteger(storedViewMode) && [0, 1, 2, 3].includes(storedViewMode)
+        ? storedViewMode
+        : (hasSavedZoom ? 2 : 0);
+    let constraintsEnabled = typeof storedState?.constraintsEnabled === "boolean"
+        ? storedState.constraintsEnabled : true;
+    let constraintMode = storedState?.constraintMode === 0 || storedState?.constraintMode === 1
+        ? storedState.constraintMode
+        : (window.innerHeight > window.innerWidth ? 0 : 1);
+    let constraintModeAll = typeof storedState?.constraintModeAll === "boolean"
+        ? storedState.constraintModeAll : false;
+    let lastConstraintMode = storedState?.lastConstraintMode === 0 || storedState?.lastConstraintMode === 1
+        ? storedState.lastConstraintMode : constraintMode;
+    let constraintsFree = storedState?.constraintsFree === true;
+    let savedConstraintsEnabled = typeof storedState?.savedConstraintsEnabled === "boolean"
+        ? storedState.savedConstraintsEnabled : true;
+    let savedConstraintModeAll = typeof storedState?.savedConstraintModeAll === "boolean"
+        ? storedState.savedConstraintModeAll : false;
 
     //-------------------------------------------------------
     // Zoom and pan state
     //-------------------------------------------------------
     let zoom = hasSavedZoom ? Math.min(20, savedZoom) : 1;
-    let panX = 0;
-    let panY = 0;
-    let centerRestoredZoomOnFirstScale = hasSavedZoom;
+    const hasSavedPan = Number.isFinite(storedState?.panX) && Number.isFinite(storedState?.panY);
+    let panX = hasSavedPan ? storedState.panX : 0;
+    let panY = hasSavedPan ? storedState.panY : 0;
+    let centerRestoredZoomOnFirstScale = hasSavedZoom && !hasSavedPan;
 
     //-------------------------------------------------------
     // Dragging state
@@ -2119,8 +2189,8 @@
         const w = getMediaWidth();
         const h = getMediaHeight();
 
-        // Restore magnification, but not the previous pan position.
-        // Center the media in the current viewport once after reload.
+        // Restore magnification and saved pan position once after reload.
+        // Older saved states without pan coordinates are centered in the viewport.
         if (centerRestoredZoomOnFirstScale) {
             panX = (winW - w * zoom) / 2;
             panY = (winH - h * zoom) / 2;
