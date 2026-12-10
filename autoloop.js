@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Auto-Scaler (top & bottom) 3
 // @namespace    http://tampermonkey.net/
-// @version      7.33
+// @version      7.34
 // @downloadURL  https://raw.githubusercontent.com/linkedlisting/autoloop/main/autoloop.js
 // @homepageURL  https://github.com/linkedlisting/autoloop
 // @description  Auto-fit images/videos. Persistent loop chapters with per-loop speed and zoom, Shift+click a timeline loop range to switch to it, draggable transparent timeline, Shift+wheel frame stepping, and Shift+F5 reset that preserves loop chapters.
@@ -549,6 +549,142 @@
         restartHideTimer();
     }
 
+
+    //-------------------------------------------------------
+    // Frame-accurate section export. Source file is selected by
+    // the user so exports never depend on screen recording or CORS.
+    //-------------------------------------------------------
+    let exportBusy = false;
+
+    function loadExternalScript(src, globalName) {
+        return new Promise((resolve, reject) => {
+            if (window[globalName]) return resolve(window[globalName]);
+            const existing = document.querySelector('script[data-autoloop-src="' + src + '"]');
+            if (existing) {
+                existing.addEventListener("load", () => resolve(window[globalName]), { once: true });
+                existing.addEventListener("error", reject, { once: true });
+                return;
+            }
+            const script = document.createElement("script");
+            script.src = src;
+            script.async = true;
+            script.dataset.autoloopSrc = src;
+            script.onload = () => window[globalName] ? resolve(window[globalName]) :
+                reject(new Error("Export library did not initialize"));
+            script.onerror = () => reject(new Error("Could not load export library: " + src));
+            document.head.appendChild(script);
+        });
+    }
+
+    async function exportSelectedSections(sourceFile) {
+        if (exportBusy) return;
+        const loops = getSequentialLoops();
+        if (!loops.length) {
+            showToast("Create at least one section before exporting");
+            return;
+        }
+        if (!sourceFile) return;
+
+        exportBusy = true;
+        if (timeline?.exportButton) {
+            timeline.exportButton.disabled = true;
+            timeline.exportButton.textContent = "PREPARING…";
+        }
+
+        let ffmpeg;
+        try {
+            showToast("Loading frame-accurate export engine…");
+            const [ffmpegModule, zipModule] = await Promise.all([
+                loadExternalScript("https://unpkg.com/@ffmpeg/ffmpeg@0.12.10/dist/umd/ffmpeg.js", "FFmpegWASM"),
+                loadExternalScript("https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js", "JSZip")
+            ]);
+            ffmpeg = new ffmpegModule.FFmpeg();
+            ffmpeg.on("log", ({ message }) => {
+                if (/error/i.test(message)) console.warn("Auto-Scaler FFmpeg:", message);
+            });
+            await ffmpeg.load({
+                coreURL: "https://unpkg.com/@ffmpeg/core@0.12.6/dist/umd/ffmpeg-core.js",
+                wasmURL: "https://unpkg.com/@ffmpeg/core@0.12.6/dist/umd/ffmpeg-core.wasm"
+            });
+
+            const inputName = "autoloop-source";
+            await ffmpeg.writeFile(inputName, new Uint8Array(await sourceFile.arrayBuffer()));
+            const zip = new zipModule();
+            const pad = value => String(value).padStart(2, "0");
+
+            for (let i = 0; i < loops.length; i++) {
+                const loop = loops[i];
+                const outputName = "section-" + pad(i + 1) + ".mp4";
+                const duration = Math.max(0, loop.end - loop.start);
+                if (duration <= 0) continue;
+
+                showToast("Exporting section " + (i + 1) + " of " + loops.length + "…");
+                const result = await ffmpeg.exec([
+                    "-i", inputName,
+                    "-ss", loop.start.toFixed(6),
+                    "-t", duration.toFixed(6),
+                    "-map", "0:v:0",
+                    "-map", "0:a?",
+                    "-c:v", "libx264",
+                    "-preset", "slow",
+                    "-crf", "14",
+                    "-pix_fmt", "yuv420p",
+                    "-c:a", "aac",
+                    "-b:a", "320k",
+                    "-movflags", "+faststart",
+                    outputName
+                ]);
+                if (result !== 0) throw new Error("FFmpeg failed while exporting section " + (i + 1));
+                const data = await ffmpeg.readFile(outputName);
+                zip.file(outputName, data);
+                await ffmpeg.deleteFile(outputName);
+            }
+
+            showToast("Packaging exported sections…");
+            const archive = await zip.generateAsync({ type: "blob", compression: "STORE" });
+            const url = URL.createObjectURL(archive);
+            const anchor = document.createElement("a");
+            anchor.href = url;
+            anchor.download = "autoloop-sections.zip";
+            document.body.appendChild(anchor);
+            anchor.click();
+            anchor.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 60000);
+            showToast("Export ready: " + loops.length + " frame-accurate clips");
+        } catch (error) {
+            console.error("Auto-Scaler export failed:", error);
+            showToast("Export failed: " + (error?.message || "see console"));
+        } finally {
+            if (ffmpeg) {
+                try { await ffmpeg.terminate(); } catch (_) {}
+            }
+            exportBusy = false;
+            if (timeline?.exportButton) {
+                timeline.exportButton.disabled = false;
+                timeline.exportButton.textContent = "EXPORT";
+            }
+        }
+    }
+
+    function chooseSourceForExport() {
+        if (!isVideo) return;
+        if (!getSequentialLoops().length) {
+            showToast("Create at least one section before exporting");
+            return;
+        }
+        const picker = document.createElement("input");
+        picker.type = "file";
+        picker.accept = "video/*,.mp4,.mkv,.webm,.mov,.avi,.ogv";
+        picker.style.display = "none";
+        picker.addEventListener("change", () => {
+            const file = picker.files && picker.files[0];
+            picker.remove();
+            if (file) exportSelectedSections(file);
+        }, { once: true });
+        document.body.appendChild(picker);
+        picker.click();
+    }
+
     function createTimeline() {
         const make = (parent, css) => {
             const el = document.createElement("div");
@@ -562,7 +698,18 @@
         const loopList = make(box,
             "left:8px; right:78px; top:2px; height:18px; display:flex; align-items:stretch; gap:3px; overflow:hidden; white-space:nowrap;");
         const status = make(box,
-            "right:8px; top:4px; height:14px; color:#fff; font:10px/14px sans-serif; text-align:right; pointer-events:none;");
+            "right:66px; top:4px; height:14px; color:#fff; font:10px/14px sans-serif; text-align:right; pointer-events:none;");
+        const exportButton = document.createElement("button");
+        exportButton.type = "button";
+        exportButton.textContent = "EXPORT";
+        exportButton.title = "Export selected sequence sections as frame-accurate MP4 clips";
+        exportButton.style.cssText = "position:absolute; right:8px; top:0; z-index:10; padding:2px 6px; border:1px solid #aaa; border-radius:3px; background:rgba(20,20,20,.85); color:#fff; font:9px/14px sans-serif; cursor:pointer;";
+        exportButton.addEventListener("click", ev => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            chooseSourceForExport();
+        });
+        box.appendChild(exportButton);
         const track = make(box, "left:10px; right:10px; top:22px; bottom:0; cursor:pointer; touch-action:none;");
         make(track, "left:0; right:0; top:10px; height:4px; background:rgba(220,220,220,0.65); border-radius:3px;");
         const segments = make(track, "left:0; right:0; top:0; bottom:0; pointer-events:none;");
@@ -572,7 +719,7 @@
             "z-index:6; cursor:ew-resize; touch-action:none; pointer-events:none;");
         const handle = color => make(track,
             "top:1px; width:10px; margin-left:-5px; height:22px; border-radius:3px; cursor:ew-resize; touch-action:none; z-index:5; background:" + color + ";");
-        timeline = { box, loopList, status, track, segments, head, start: handle("#3c6"), end: handle("#e55") };
+        timeline = { box, loopList, status, exportButton, track, segments, head, start: handle("#3c6"), end: handle("#e55") };
         box.addEventListener("contextmenu", ev => ev.preventDefault());
         makeDraggable(timeline.start, track, true);
         makeDraggable(timeline.end, track, false);
