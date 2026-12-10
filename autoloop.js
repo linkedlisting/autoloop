@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Auto-Scaler (top & bottom) 3
 // @namespace    http://tampermonkey.net/
-// @version      7.61
+// @version      7.62
 // @downloadURL  https://raw.githubusercontent.com/linkedlisting/autoloop/main/autoloop.js
 // @homepageURL  https://github.com/linkedlisting/autoloop
 // @description  Auto-fit images/videos. Persistent loop chapters with per-loop speed and zoom, Shift+click a timeline loop range to switch to it, draggable transparent timeline, Shift+wheel frame stepping, and Shift+F5 reset that preserves loop chapters.
@@ -316,7 +316,7 @@
 
     // Keep playback mode derived from the checked loops whenever the
     // selection changes: none = OFF, one = LOOP SELECTED, multiple = LOOP SELECTION.
-    function syncLoopModeToSelection() {
+    function syncLoopModeToSelection(skipSequenceSeek = false) {
         const selected = sectionLoops.filter(loop => loop.sequenceSelected === true)
             .sort((a, b) => a.start - b.start || a.id - b.id);
 
@@ -336,7 +336,7 @@
             selectedLoopId = onlyLoop.id;
             lastLoopTime = onlyLoop.start;
             selectLoop(onlyLoop.id, false, false);
-        } else {
+        } else if (!skipSequenceSeek) {
             selectFirstSequentialLoop(!media.paused);
         }
     }
@@ -358,7 +358,7 @@
             loop.sequenceSelected = true;
         }
 
-        syncLoopModeToSelection();
+        syncLoopModeToSelection(true);
         selectLoop(id, true);
         savePersistentState();
     }
