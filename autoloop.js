@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Auto-Scaler (top & bottom) 3
 // @namespace    http://tampermonkey.net/
-// @version      7.65
+// @version      7.66
 // @downloadURL  https://raw.githubusercontent.com/linkedlisting/autoloop/main/autoloop.js
 // @homepageURL  https://github.com/linkedlisting/autoloop
 // @description  Auto-fit images/videos. Persistent loop chapters with per-loop speed and zoom, Shift+click a timeline loop range to switch to it, draggable transparent timeline, Shift+wheel frame stepping, and Shift+F5 reset that preserves loop chapters.
@@ -1562,7 +1562,7 @@
         });
         media.addEventListener("pause", savePersistentState);
         media.addEventListener("seeked", savePersistentState);
-        media.addEventListener("volumechange", schedulePersistentSave);
+        media.addEventListener("volumechange", savePersistentState);
         window.addEventListener("resize", () => requestAnimationFrame(updateTimeline));
         // If a section loop reaches the actual end of the video, restart at
         // the selected loop's start. Native whole-video looping (L) is separate.
@@ -1584,7 +1584,16 @@
         media.volume = Number.isFinite(savedVolume) ? Math.max(0, Math.min(1, savedVolume)) : VOLUME_START;
         if (typeof storedState?.muted === "boolean") media.muted = storedState.muted;
         media.addEventListener("loadedmetadata", () => {
-            if (!userInteracted && !Number.isFinite(savedVolume)) media.volume = VOLUME_START;
+            // Browsers may reset volume while metadata loads. Reapply the
+            // saved setting unless the user has already changed it this session.
+            if (userInteracted) return;
+            if (Number.isFinite(savedVolume)) {
+                media.volume = Math.max(0, Math.min(1, savedVolume));
+                if (typeof storedState?.muted === "boolean") media.muted = storedState.muted;
+            } else {
+                media.volume = VOLUME_START;
+            }
+            savePersistentState();
         }, { once: true });
 
         // Preview: play for PREVIEW_MS once playback has really started, then pause.
