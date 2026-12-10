@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Auto-Scaler (top & bottom) 3
 // @namespace    http://tampermonkey.net/
-// @version      7.38
+// @version      7.39
 // @downloadURL  https://raw.githubusercontent.com/linkedlisting/autoloop/main/autoloop.js
 // @homepageURL  https://github.com/linkedlisting/autoloop
 // @description  Auto-fit images/videos. Persistent loop chapters with per-loop speed and zoom, Shift+click a timeline loop range to switch to it, draggable transparent timeline, Shift+wheel frame stepping, and Shift+F5 reset that preserves loop chapters.
@@ -597,7 +597,7 @@
         return sanitizeExportBaseName(withoutExtension || "autoloop");
     }
 
-    async function exportSelectedSections(sourceFile, baseName) {
+    async function exportSelectedSections(sourceFile, baseName, saveHandle) {
         if (exportBusy) return;
         const loops = getSequentialLoops();
         if (!loops.length) {
@@ -664,15 +664,30 @@
 
             showToast("Packaging exported sections…");
             const archive = await zip.generateAsync({ type: "blob", compression: "STORE" });
-            const url = URL.createObjectURL(archive);
-            const anchor = document.createElement("a");
-            anchor.href = url;
-            anchor.download = baseName + ".zip";
-            document.body.appendChild(anchor);
-            anchor.click();
-            anchor.remove();
-            setTimeout(() => URL.revokeObjectURL(url), 60000);
-            showToast("Export ready: " + loops.length + " frame-accurate clips");
+            let savedAs = baseName + ".zip";
+
+            if (saveHandle) {
+                const writable = await saveHandle.createWritable();
+                try {
+                    await writable.write(archive);
+                    await writable.close();
+                } catch (writeError) {
+                    try { await writable.abort(); } catch (_) {}
+                    throw writeError;
+                }
+                savedAs = saveHandle.name || savedAs;
+            } else {
+                // Fallback for browsers without the File System Access save picker.
+                const url = URL.createObjectURL(archive);
+                const anchor = document.createElement("a");
+                anchor.href = url;
+                anchor.download = savedAs;
+                document.body.appendChild(anchor);
+                anchor.click();
+                anchor.remove();
+                setTimeout(() => URL.revokeObjectURL(url), 60000);
+            }
+            showToast("Export saved: " + savedAs + " (" + loops.length + " clips)");
         } catch (error) {
             console.error("Auto-Scaler export failed:", error);
             showToast("Export failed: " + (error?.message || "see console"));
@@ -695,7 +710,12 @@
             return;
         }
 
-        // Ask for the common filename prefix before opening the source picker.
+        // The native save picker must be opened directly from a user click.
+        // Select the destination first, then ask for the source video in a
+        // separate click so browser user-activation rules are respected.
+        const supportsNativeSave = typeof window.showSaveFilePicker === "function";
+        let saveHandle = null;
+
         const backdrop = document.createElement("div");
         backdrop.style.cssText = "position:fixed; inset:0; z-index:2147483647; display:flex; align-items:center; justify-content:center; padding:16px; box-sizing:border-box; background:rgba(0,0,0,.72);";
         const panel = document.createElement("div");
@@ -713,12 +733,7 @@
         nameInput.spellcheck = false;
         nameInput.style.cssText = "width:100%; box-sizing:border-box; padding:8px; border:1px solid #888; border-radius:4px; background:#292929; color:#fff; font:13px sans-serif;";
         const help = document.createElement("div");
-        help.textContent = "Clips will be named " + nameInput.value + "-01.mp4, " + nameInput.value + "-02.mp4, etc. The ZIP uses the same base name.";
         help.style.cssText = "margin-top:7px; color:#bbb; font-size:11px;";
-        nameInput.addEventListener("input", () => {
-            const base = sanitizeExportBaseName(nameInput.value);
-            help.textContent = "Clips will be named " + base + "-01.mp4, " + base + "-02.mp4, etc. The ZIP uses the same base name.";
-        });
         const actions = document.createElement("div");
         actions.style.cssText = "display:flex; justify-content:flex-end; gap:8px; margin-top:16px;";
         const makeButton = (text, primary) => {
@@ -729,11 +744,39 @@
             return button;
         };
         const cancel = makeButton("CANCEL", false);
-        const continueButton = makeButton("CHOOSE FILE & EXPORT", true);
-        cancel.addEventListener("click", () => backdrop.remove());
-        continueButton.addEventListener("click", () => {
+        const continueButton = makeButton(
+            supportsNativeSave ? "CHOOSE SAVE LOCATION" : "CHOOSE FILE & EXPORT",
+            true
+        );
+
+        const updateHelp = () => {
+            const base = sanitizeExportBaseName(nameInput.value);
+            const clipExample = base + "-01.mp4, " + base + "-02.mp4, etc.";
+            if (supportsNativeSave) {
+                help.textContent = "Clips: " + clipExample +
+                    " Choose a native save location for the ZIP named " + base + ".zip.";
+            } else {
+                help.textContent = "Clips: " + clipExample +
+                    " The ZIP will download as " + base +
+                    ".zip. This browser does not support the native save picker.";
+            }
+        };
+        updateHelp();
+
+        nameInput.addEventListener("input", () => {
+            // A new base name needs a matching suggested name in the native picker.
+            if (saveHandle) {
+                saveHandle = null;
+                continueButton.textContent = "CHOOSE SAVE LOCATION";
+            }
+            updateHelp();
+        });
+
+        const chooseSourceAndExport = () => {
             const baseName = sanitizeExportBaseName(nameInput.value);
+            const chosenHandle = saveHandle;
             backdrop.remove();
+
             const picker = document.createElement("input");
             picker.type = "file";
             picker.accept = "video/*,.mp4,.mkv,.webm,.mov,.avi,.ogv";
@@ -741,11 +784,47 @@
             picker.addEventListener("change", () => {
                 const file = picker.files && picker.files[0];
                 picker.remove();
-                if (file) exportSelectedSections(file, baseName);
+                if (file) exportSelectedSections(file, baseName, chosenHandle);
             }, { once: true });
             document.body.appendChild(picker);
             picker.click();
+        };
+
+        cancel.addEventListener("click", () => backdrop.remove());
+        continueButton.addEventListener("click", async () => {
+            if (!supportsNativeSave || saveHandle) {
+                chooseSourceAndExport();
+                return;
+            }
+
+            const baseName = sanitizeExportBaseName(nameInput.value);
+            continueButton.disabled = true;
+            continueButton.textContent = "OPENING SAVE DIALOG…";
+            try {
+                saveHandle = await window.showSaveFilePicker({
+                    suggestedName: baseName + ".zip",
+                    types: [{
+                        description: "ZIP archive",
+                        accept: { "application/zip": [".zip"] }
+                    }],
+                    excludeAcceptAllOption: true
+                });
+                continueButton.textContent = "CHOOSE SOURCE & EXPORT";
+                updateHelp();
+                help.textContent += " Selected destination: " + saveHandle.name + ".";
+            } catch (error) {
+                if (error?.name === "AbortError") {
+                    showToast("Save location selection cancelled");
+                } else {
+                    console.error("Auto-Scaler could not open the native save dialog:", error);
+                    showToast("Could not open native save dialog: " + (error?.message || "see console"));
+                }
+                continueButton.textContent = "CHOOSE SAVE LOCATION";
+            } finally {
+                continueButton.disabled = false;
+            }
         });
+
         actions.append(cancel, continueButton);
         panel.append(heading, label, nameInput, help, actions);
         backdrop.appendChild(panel);
@@ -756,7 +835,6 @@
         nameInput.focus();
         nameInput.select();
     }
-
     function createTimeline() {
         const make = (parent, css) => {
             const el = document.createElement("div");
