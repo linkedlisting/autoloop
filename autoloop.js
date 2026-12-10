@@ -400,7 +400,7 @@
     function splitSelectedLoopAtCurrentTime() {
         const loop = getSelectedLoop();
         if (!loop) {
-            showToast("Select a loop before splitting (Ctrl+V)");
+            showToast("Select a loop before splitting (Ctrl+B)");
             return;
         }
 
@@ -2278,7 +2278,7 @@
     //-------------------------------------------------------
     window.addEventListener("keydown", (ev) => {
         if (isVideo && ev.ctrlKey && !ev.altKey && !ev.metaKey &&
-            !ev.shiftKey && ev.key.toLowerCase() === "v") {
+            !ev.shiftKey && ev.key.toLowerCase() === "b") {
             if (!ev.repeat) splitSelectedLoopAtCurrentTime();
             ev.preventDefault();
             ev.stopPropagation();
