@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Auto-Scaler (top & bottom) 3
 // @namespace    http://tampermonkey.net/
-// @version      7.67
+// @version      7.68
 // @downloadURL  https://raw.githubusercontent.com/linkedlisting/autoloop/main/autoloop.js
 // @homepageURL  https://github.com/linkedlisting/autoloop
 // @description  Auto-fit images/videos. Persistent loop chapters with per-loop speed and zoom, Shift+click a timeline loop range to switch to it, draggable transparent timeline, Shift+wheel frame stepping, and Shift+F5 reset that preserves loop chapters.
@@ -2036,6 +2036,34 @@
         // V: boost while held
         if (ev.key.toLowerCase() === "v" && !ev.ctrlKey && !ev.altKey) {
             startBoost("v");
+            ev.preventDefault();
+            ev.stopPropagation();
+            return;
+        }
+
+        // Alt + Shift + Up/Down: zoom in/out around the viewport center.
+        if (ev.altKey && ev.shiftKey && !ev.ctrlKey &&
+            (ev.key === "ArrowUp" || ev.key === "ArrowDown")) {
+            switchToFreeMode();
+            const oldZoom = zoom;
+            const factor = ev.key === "ArrowUp" ? 1.1 : 1 / 1.1;
+            zoom *= factor;
+            if (constraintsEnabled) {
+                zoom = Math.max(getMinZoom(), Math.min(zoom, 20));
+            } else {
+                zoom = Math.max(0.05, Math.min(zoom, 20));
+            }
+            const anchorX = window.innerWidth / 2;
+            const anchorY = window.innerHeight / 2;
+            panX = anchorX + (panX - anchorX) * (zoom / oldZoom);
+            panY = anchorY + (panY - anchorY) * (zoom / oldZoom);
+            if (constraintsEnabled) constrainPan();
+            const activeLoop = isVideo ? getSelectedLoop() : null;
+            if (activeLoop) activeLoop.zoom = zoom;
+            scaleMedia();
+            schedulePersistentSave();
+            updateTimeline();
+            showToast("Zoom: " + zoom.toFixed(2) + "x");
             ev.preventDefault();
             ev.stopPropagation();
             return;
