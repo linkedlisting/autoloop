@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Auto-Scaler (top & bottom) 3
 // @namespace    http://tampermonkey.net/
-// @version      7.54
+// @version      7.55
 // @downloadURL  https://raw.githubusercontent.com/linkedlisting/autoloop/main/autoloop.js
 // @homepageURL  https://github.com/linkedlisting/autoloop
 // @description  Auto-fit images/videos. Persistent loop chapters with per-loop speed and zoom, Shift+click a timeline loop range to switch to it, draggable transparent timeline, Shift+wheel frame stepping, and Shift+F5 reset that preserves loop chapters.
@@ -125,34 +125,46 @@
     const hasViolentmonkeyStorage =
         typeof GM_getValue === "function" && typeof GM_setValue === "function";
 
-    // Prefer Violentmonkey's extension storage. Unlike page localStorage, it
-    // survives Firefox's "clear site data on shutdown" setting and is scoped
-    // to this userscript rather than to the media page's website origin.
+    const parseStoredState = value => {
+        if (value && typeof value === "object") return value;
+        if (typeof value === "string" && value) {
+            try { return JSON.parse(value); } catch (_) {}
+        }
+        return null;
+    };
+
+    let managerState = null;
+    let localState = null;
+
+    // Read both copies. A save is written to both stores, so select whichever
+    // has the newest timestamp instead of always allowing a stale manager copy
+    // to override newer mode/selection settings from the page backup.
     if (hasViolentmonkeyStorage) {
         try {
-            const managerState = GM_getValue(PERSIST_KEY, null);
-            if (managerState && typeof managerState === "object") {
-                storedState = managerState;
-            } else if (typeof managerState === "string" && managerState) {
-                storedState = JSON.parse(managerState);
-            }
+            managerState = parseStoredState(GM_getValue(PERSIST_KEY, null));
         } catch (error) {
             console.warn("Auto-Scaler: unable to read Violentmonkey storage", error);
         }
     }
+    try {
+        localState = parseStoredState(localStorage.getItem(PERSIST_KEY));
+    } catch (error) {
+        console.warn("Auto-Scaler: unable to read local saved settings", error);
+    }
 
-    // Migrate existing installations from localStorage on first run with this version.
-    if (!storedState) {
+    const managerSavedAt = Number.isFinite(managerState?.savedAt) ? managerState.savedAt : 0;
+    const localSavedAt = Number.isFinite(localState?.savedAt) ? localState.savedAt : 0;
+    storedState = localState && localSavedAt > managerSavedAt
+        ? localState
+        : (managerState || localState);
+
+    // Migrate whichever copy was newest into Violentmonkey storage.
+    if (storedState && hasViolentmonkeyStorage &&
+        (!managerState || localSavedAt > managerSavedAt)) {
         try {
-            const raw = localStorage.getItem(PERSIST_KEY);
-            if (raw) {
-                storedState = JSON.parse(raw);
-                if (storedState && hasViolentmonkeyStorage) {
-                    GM_setValue(PERSIST_KEY, storedState);
-                }
-            }
+            GM_setValue(PERSIST_KEY, storedState);
         } catch (error) {
-            console.warn("Auto-Scaler: unable to read legacy saved settings", error);
+            console.warn("Auto-Scaler: unable to migrate saved settings", error);
         }
     }
 
@@ -161,7 +173,8 @@
 
     function savePersistentState() {
         const state = {
-            version: 4,
+            version: 5,
+            savedAt: Date.now(),
             loops: Array.isArray(sectionLoops) ? sectionLoops.map(loop => ({
                 id: loop.id,
                 start: loop.start,
@@ -277,10 +290,10 @@
     // Loop-sequence mode is the default whenever saved loops exist. A mode
     // explicitly chosen by the user is remembered and takes precedence.
     let sectionLoopModeUserSet = storedState?.sectionLoopModeUserSet === true;
-    let sectionLoopMode = sectionLoopModeUserSet
-        ? (storedState?.sectionLoopMode === "all" ? "all" :
-            (storedState?.sectionLoopMode === "single" && sectionLoops.length > 0 ? "single" : "off"))
-        : "off";
+    // Restore the actual saved loop mode whenever present. A fresh install or
+    // reset has no explicit preference and therefore remains OFF by default.
+    let sectionLoopMode = storedState?.sectionLoopMode === "all" ? "all" :
+        (storedState?.sectionLoopMode === "single" && sectionLoops.length > 0 ? "single" : "off");
     let sectionLoopsEnabled = sectionLoopMode !== "off";
     let lastLoopTime = 0;
     let loopSeekPending = false;
@@ -345,7 +358,7 @@
 
         if (jumpToStart) media.currentTime = loop.start;
         updateTimeline();
-        schedulePersistentSave();
+        savePersistentState();
         if (showSelectionToast) {
             showToast("Loop " + (sectionLoops.indexOf(loop) + 1) +
                 " | " + loop.speed.toFixed(2) + "x | zoom " + loop.zoom.toFixed(2) + "x");
@@ -448,7 +461,7 @@
                 formatTime(loop.start) + " – " + formatTime(loop.end));
         }
         updateTimeline();
-        schedulePersistentSave();
+        savePersistentState();
     }
 
     function splitSelectedLoopAtCurrentTime() {
@@ -486,7 +499,7 @@
         }
 
         updateTimeline();
-        schedulePersistentSave();
+        savePersistentState();
         showToast("Loop split into two sections at " + formatTime(splitAt));
     }
 
@@ -526,7 +539,7 @@
             selectFirstSequentialLoop(!media.paused);
         }
         updateTimeline();
-        schedulePersistentSave();
+        savePersistentState();
         showToast("Loop removed");
     }
 
@@ -537,7 +550,7 @@
         sectionLoopMode = "off";
         sectionLoopsEnabled = false;
         updateTimeline();
-        schedulePersistentSave();
+        savePersistentState();
         showToast("All section loops cleared");
     }
 
@@ -557,7 +570,7 @@
         } else if (getSelectedLoop()) {
             lastLoopTime = media.currentTime;
         }
-        schedulePersistentSave();
+        savePersistentState();
         updateTimeline();
         showToast("Section looping: " + (sectionLoopMode === "off" ? "OFF" :
             sectionLoopMode === "single" ? "SELECTED LOOP" : "LOOP SEQUENCE"));
@@ -1133,7 +1146,7 @@
             drag = null;
             if (moved) media.currentTime = time;
             if (wasPlaying) media.play().catch(() => {});
-            schedulePersistentSave();
+            savePersistentState();
         });
     }
 
@@ -1148,7 +1161,7 @@
             selectFirstSequentialLoop(!media.paused);
         }
 
-        schedulePersistentSave();
+        savePersistentState();
         updateTimeline();
         showToast(selected
             ? "All loops selected for the playback sequence"
@@ -1264,7 +1277,7 @@
                     showToast("Loop sequence: " + getSequentialLoops().length +
                         (hasCheckedLoops ? " selected loop(s)" : " all loops (none checked)"));
                 }
-                schedulePersistentSave();
+                savePersistentState();
                 updateTimeline();
             });
             chip.appendChild(includeHitArea);
