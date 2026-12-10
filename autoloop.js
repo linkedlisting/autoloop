@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Auto-Scaler (top & bottom) 3
 // @namespace    http://tampermonkey.net/
-// @version      7.53
+// @version      7.54
 // @downloadURL  https://raw.githubusercontent.com/linkedlisting/autoloop/main/autoloop.js
 // @homepageURL  https://github.com/linkedlisting/autoloop
 // @description  Auto-fit images/videos. Persistent loop chapters with per-loop speed and zoom, Shift+click a timeline loop range to switch to it, draggable transparent timeline, Shift+wheel frame stepping, and Shift+F5 reset that preserves loop chapters.
@@ -119,6 +119,7 @@
     // Saved per media page, so loops and preferences survive reloads,
     // closing/reopening tabs, and browser restarts on the same origin.
     //-------------------------------------------------------
+    // Each media URL gets its own persistent settings record, including standalone pictures.
     const PERSIST_KEY = "autoScalerState:v3:" + encodeURIComponent(location.href.split("#")[0]);
     let storedState = null;
     const hasViolentmonkeyStorage =
@@ -1534,7 +1535,7 @@
     //-------------------------------------------------------
     // Mode switching
     //-------------------------------------------------------
-    // Only zoom is restored. Pan and all view/constraint modes reset on reload.
+    // Restore the saved view, pan and constraint configuration for this media URL.
     // The currently selected loop's zoom takes precedence over the global zoom.
     const selectedLoopForRestore = getSelectedLoop();
     const savedZoom = Number.isFinite(selectedLoopForRestore?.zoom) && selectedLoopForRestore.zoom > 0
@@ -1961,6 +1962,8 @@
         stopBoost("altshiftright");
         stopReverse("keys");
         stopReverse("mouse");
+        // Flush the current image/video view when Firefox loses focus or closes.
+        savePersistentState();
     });
 
     // Middle mouse button: boost while held, with Ctrl: backwards while held. preventDefault stops the browser's
@@ -2977,6 +2980,10 @@
                 constrainPan();
                 scaleMedia();
             }
+
+            // In fit modes, a right-click can change the constraint axis
+            // without calling scaleMedia(), so save the interaction explicitly.
+            schedulePersistentSave();
         }
     });
 
