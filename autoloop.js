@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Auto-Scaler (top & bottom) 3
 // @namespace    http://tampermonkey.net/
-// @version      7.75
+// @version      7.76
 // @downloadURL  https://raw.githubusercontent.com/linkedlisting/autoloop/main/autoloop.js
 // @homepageURL  https://github.com/linkedlisting/autoloop
 // @description  Auto-fit images/videos. Persistent loop chapters with per-loop speed and zoom, Shift+click a timeline loop range to switch to it, draggable transparent timeline, Shift+wheel frame stepping, and Shift+F5 reset that preserves loop chapters.
@@ -1035,7 +1035,7 @@
             "height:64px; z-index:2147483646; background:rgba(0,0,0,0); border-radius:5px; user-select:none; box-sizing:border-box; opacity:1; transition:opacity 180ms ease;");
         box.style.position = "fixed";
         const loopList = make(box,
-            "left:8px; right:8px; top:22px; height:18px; display:flex; align-items:stretch; gap:3px; overflow:hidden; white-space:nowrap;");
+            "left:8px; right:8px; top:22px; height:18px; display:block; overflow:hidden; white-space:nowrap;");
         const status = make(box,
             "left:140px; right:58px; top:4px; height:14px; color:#fff; font:10px/14px sans-serif; text-align:center; pointer-events:none;");
 
@@ -1374,15 +1374,44 @@
         const orderedLoops = sectionLoops.slice().sort((a, b) =>
             a.start - b.start || a.end - b.end || a.id - b.id
         );
-        // Keep tabs compact when there are only a few loops, then let flexbox
-        // shrink every tab evenly to fit the available on-screen timeline width.
+        // Give overlapping loops separate rows, reusing a row when the
+        // previous loop in that row has ended.
+        const laneEnds = [];
+        const loopLanes = orderedLoops.map(loop => {
+            let lane = laneEnds.findIndex(end => end <= loop.start);
+            if (lane < 0) lane = laneEnds.length;
+            laneEnds[lane] = loop.end;
+            return { loop, lane };
+        });
+        const laneCount = Math.max(1, laneEnds.length);
+        const laneCounts = Array(laneCount).fill(0);
+        loopLanes.forEach(item => laneCounts[item.lane]++);
+        const maxTabsPerLane = Math.max(1, ...laneCounts);
         const tabGap = 3;
         const widthPerTab = Math.min(104, Math.max(0,
-            (timeline.loopList.clientWidth - Math.max(0, orderedLoops.length - 1) * tabGap) /
-            Math.max(1, orderedLoops.length)));
+            (timeline.loopList.clientWidth - Math.max(0, maxTabsPerLane - 1) * tabGap) /
+            maxTabsPerLane));
         const chipFontSize = Math.max(6, Math.min(10, 5 + widthPerTab / 21));
-        const checkboxSize = 10; // larger but still compact within the 17px tab height
-        orderedLoops.forEach((loop, index) => {
+        const checkboxSize = 10;
+        const tabRowHeight = 20;
+        const tabsHeight = Math.max(18, laneCount * tabRowHeight - 2);
+        const trackTop = 22 + tabsHeight + 2;
+        const trackHeight = Math.max(22, laneCount * 14 + 4);
+        const boxHeight = trackTop + trackHeight + 2;
+        timeline.loopList.style.height = tabsHeight + "px";
+        timeline.box.style.height = boxHeight + "px";
+        timeline.box.style.top = Math.max(0, bottom - boxHeight) + "px";
+        timeline.track.style.top = trackTop + "px";
+        timeline.track.style.height = trackHeight + "px";
+        timeline.track.style.bottom = "auto";
+        const tabRows = Array.from({ length: laneCount }, (_, lane) => {
+            const row = document.createElement("div");
+            row.style.cssText = "position:absolute; left:0; right:0; top:" +
+                (lane * tabRowHeight) + "px; height:17px; display:flex; align-items:stretch; gap:3px; overflow:hidden; white-space:nowrap;";
+            timeline.loopList.appendChild(row);
+            return row;
+        });
+        loopLanes.forEach(({ loop, lane }, index) => {
             const chip = document.createElement("div");
             const isSelected = loop.id === selectedLoopId;
             chip.style.cssText =
@@ -1467,20 +1496,13 @@
                 removeLoop(loop.id);
             });
             chip.appendChild(remove);
-            timeline.loopList.appendChild(chip);
+            tabRows[lane].appendChild(chip);
         });
 
         timeline.segments.replaceChildren();
-        // Assign overlapping intervals to separate vertical lanes, as in a
-        // multitrack editor. Reuse a lane as soon as its previous loop ends.
-        const laneEnds = [];
-        const loopLanes = orderedLoops.map(loop => {
-            let lane = laneEnds.findIndex(end => end <= loop.start);
-            if (lane < 0) lane = laneEnds.length;
-            laneEnds[lane] = loop.end;
-            return { loop, lane };
-        });
-        const laneHeight = 22 / Math.max(1, laneEnds.length);
+        // Render each loop in its own padded lane, with a clear gap
+        // between stacked clips and a little breathing room at the edges.
+        const laneStride = (trackHeight - 4) / laneCount;
         loopLanes.forEach(({ loop, lane }, index) => {
             // The whole loop interval is a transparent hit target, making
             // Shift+click easy even though the visible colored bar is narrow.
@@ -1491,15 +1513,15 @@
             const width = (loop.end - loop.start) / media.duration * 100;
 
             segment.style.cssText =
-                "position:absolute; top:0; height:22px; " +
+                "position:absolute; top:0; height:" + trackHeight + "px; " +
                 "left:" + start + "%; width:" + width +
                 "%; min-width:6px; box-sizing:border-box; " +
                 "background:transparent; pointer-events:auto; cursor:pointer; z-index:" +
                 (isSelected ? "100" : String(lane + 1)) + ";";
 
             const visibleBar = document.createElement("div");
-            const barHeight = Math.max(2, laneHeight - 2);
-            const barTop = lane * laneHeight + (laneHeight - barHeight) / 2;
+            const barHeight = Math.min(10, Math.max(3, laneStride - 4));
+            const barTop = 2 + lane * laneStride + (laneStride - barHeight) / 2;
             visibleBar.style.cssText =
                 "position:absolute; left:0; right:0; " +
                 "top:" + barTop + "px; height:" + barHeight +
@@ -1528,6 +1550,10 @@
         timeline.start.style.display = selected ? "block" : "none";
         timeline.end.style.display = selected ? "block" : "none";
         if (selected) {
+            timeline.start.style.top = "0px";
+            timeline.end.style.top = "0px";
+            timeline.start.style.height = trackHeight + "px";
+            timeline.end.style.height = trackHeight + "px";
             timeline.start.style.left = (selected.start / media.duration * 100) + "%";
             timeline.end.style.left = (selected.end / media.duration * 100) + "%";
         }
