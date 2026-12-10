@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Auto-Scaler (top & bottom) 3
 // @namespace    http://tampermonkey.net/
-// @version      7.31
+// @version      7.32
 // @downloadURL  https://raw.githubusercontent.com/linkedlisting/autoloop/main/autoloop.js
 // @homepageURL  https://github.com/linkedlisting/autoloop
 // @description  Auto-fit images/videos. Persistent loop chapters with per-loop speed and zoom, Shift+click a timeline loop range to switch to it, draggable transparent timeline, Shift+wheel frame stepping, and Shift+F5 reset that preserves loop chapters.
@@ -357,7 +357,7 @@
                 showToast("No room for another loop after the last saved section");
             } else {
                 pendingLoopStart = nextStart;
-                showToast("Next loop start: " + formatTime(nextStart) + " (press C/6 again to save end)");
+                showToast("Next loop starts 1 frame after the prior end: " + formatTime(nextStart) + " (press C/6 to save end)");
             }
         } else if (pendingLoopStart === null) {
             showToast("Press X/9 to set a new loop start first");
@@ -1487,7 +1487,7 @@
             [", .", "Previous / next frame"],
             ["N", "Overlay on/off"],
             ["L", "Whole-video loop on/off"],
-            ["X / 9, then C / 6", "Create and save a new section loop"],
+            ["X / 9, then C / 6", "Create a loop; C/6 again starts the next one 1 frame later"],
             ["Click loop chip", "Select loop; apply its own speed and zoom"],
             ["Shift+click loop range", "Switch to that loop and apply its speed/zoom"],
             ["Checkbox on loop tab", "Choose sequence loops; none checked means all"],
