@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Auto-Scaler (top & bottom) 3
 // @namespace    http://tampermonkey.net/
-// @version      7.79
+// @version      7.80
 // @downloadURL  https://raw.githubusercontent.com/linkedlisting/autoloop/main/autoloop.js
 // @homepageURL  https://github.com/linkedlisting/autoloop
 // @description  Auto-fit images/videos. Persistent loop chapters with per-loop speed and zoom, Shift+click a timeline loop range to switch to it, draggable transparent timeline, Shift+wheel frame stepping, and Shift+F5 reset that preserves loop chapters.
@@ -2502,6 +2502,13 @@
             scale = winW / w;
         }
 
+        // In fit modes, "constrain all edges" means use the cover scale
+        // rather than leaving the unconstrained axis with empty space.
+        // Free mode applies the same rule through getMinZoom() below.
+        if (mode !== 2 && constraintsEnabled && constraintModeAll) {
+            scale = Math.max(winW / w, winH / h);
+        }
+
         if (mode !== 2) {
             zoom = scale;
             panX = (winW - w * zoom) / 2;
@@ -3123,37 +3130,44 @@
             if (constraintModeAll) {
                 lastConstraintMode = constraintMode;
 
-                if (constraintsEnabled && mode === 2) {
-                    const minZoom = getMinZoom();
+                if (constraintsEnabled) {
+                    if (mode === 2) {
+                        const minZoom = getMinZoom();
 
-                    if (zoom < minZoom) {
-                        const rect = media.getBoundingClientRect();
+                        if (zoom < minZoom) {
+                            const rect = media.getBoundingClientRect();
 
-                        const centerX =
-                            rect.left + rect.width / 2;
+                            const centerX =
+                                rect.left + rect.width / 2;
 
-                        const centerY =
-                            rect.top + rect.height / 2;
+                            const centerY =
+                                rect.top + rect.height / 2;
 
-                        zoom = minZoom;
+                            zoom = minZoom;
 
-                        panX =
-                            centerX -
-                            getMediaWidth() / 2 * zoom;
+                            panX =
+                                centerX -
+                                getMediaWidth() / 2 * zoom;
 
-                        panY =
-                            centerY -
-                            getMediaHeight() / 2 * zoom;
+                            panY =
+                                centerY -
+                                getMediaHeight() / 2 * zoom;
+                        }
+
+                        constrainPan();
                     }
-
-                    constrainPan();
+                    // Recalculate fit modes immediately too. Without this,
+                    // toggling all-edge constraints only changed the saved
+                    // flag while the image kept its previous fit dimensions.
                     scaleMedia();
                 }
             } else {
                 constraintMode = lastConstraintMode;
 
-                if (constraintsEnabled && mode === 2) {
-                    constrainPan();
+                if (constraintsEnabled) {
+                    if (mode === 2) constrainPan();
+                    // Restore the chosen single-axis fit when all-edge mode
+                    // is switched off, without forcing a view-mode change.
                     scaleMedia();
                 }
             }
