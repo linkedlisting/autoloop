@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Auto-Scaler (top & bottom) 3
 // @namespace    http://tampermonkey.net/
-// @version      7.27
+// @version      7.28
 // @description  Auto-fit images/videos. Persistent loop chapters with per-loop speed and zoom, Shift+click a timeline loop range to switch to it, draggable transparent timeline, Shift+wheel frame stepping, and Shift+F5 reset that preserves loop chapters.
 // @match        *://*/*
 // @match        *://*/*.jpg
@@ -137,7 +137,8 @@
                     start: loop.start,
                     end: loop.end,
                     speed: loop.speed,
-                    zoom: loop.zoom
+                    zoom: loop.zoom,
+                    sequenceSelected: loop.sequenceSelected === true
                 })) : [],
                 selectedLoopId,
                 sectionLoopsEnabled: sectionLoopMode !== "off",
@@ -198,7 +199,8 @@
                     ? Math.min(20, loop.zoom)
                     : (Number.isFinite(storedState?.zoom) && storedState.zoom > 0
                         ? Math.min(20, storedState.zoom)
-                        : 1)
+                        : 1),
+                sequenceSelected: loop.sequenceSelected === true
             }))
         : [];
     let selectedLoopId = sectionLoops.some(loop => loop.id === storedState?.selectedLoopId)
@@ -223,7 +225,31 @@
         return LOOP_COLORS[index % LOOP_COLORS.length];
     }
 
-    function selectLoop(id, jumpToStart) {
+    // Checked loops form the sequence. With no checked loops, every saved
+    // loop participates. Playback order follows the loops' start times.
+    function getSequentialLoops() {
+        const selected = sectionLoops.filter(loop => loop.sequenceSelected === true);
+        return [...(selected.length > 0 ? selected : sectionLoops)]
+            .sort((a, b) => a.start - b.start || a.id - b.id);
+    }
+
+    function selectFirstSequentialLoop(resumePlayback) {
+        const first = getSequentialLoops()[0];
+        if (!first) return;
+        selectLoop(first.id, false, false);
+        seekToLoopStart(first, resumePlayback);
+    }
+
+    function advanceSequentialLoop(resumePlayback = true) {
+        const sequence = getSequentialLoops();
+        if (sequence.length === 0) return;
+        const currentIndex = sequence.findIndex(loop => loop.id === selectedLoopId);
+        const next = sequence[(currentIndex + 1 + sequence.length) % sequence.length];
+        selectLoop(next.id, false, false);
+        seekToLoopStart(next, resumePlayback);
+    }
+
+    function selectLoop(id, jumpToStart, showSelectionToast = true) {
         const loop = sectionLoops.find(item => item.id === id);
         if (!loop) return;
         selectedLoopId = id;
@@ -250,8 +276,10 @@
         if (jumpToStart) media.currentTime = loop.start;
         updateTimeline();
         schedulePersistentSave();
-        showToast("Loop " + (sectionLoops.indexOf(loop) + 1) +
-            " | " + loop.speed.toFixed(2) + "x | zoom " + loop.zoom.toFixed(2) + "x");
+        if (showSelectionToast) {
+            showToast("Loop " + (sectionLoops.indexOf(loop) + 1) +
+                " | " + loop.speed.toFixed(2) + "x | zoom " + loop.zoom.toFixed(2) + "x");
+        }
     }
 
     // Stop exactly at the loop boundary, seek to the first loop frame, and
@@ -299,13 +327,8 @@
         // it and seek before the next out-of-range frame can be displayed.
         const boundary = loop.end - Math.max(0.01, frameDuration * 1.1);
         if (t >= boundary || media.currentTime >= loop.end) {
-            if (sectionLoopMode === "all" && sectionLoops.length > 1) {
-                const ordered = [...sectionLoops].sort((a, b) => a.start - b.start);
-                const index = ordered.findIndex(item => item.id === loop.id);
-                const next = ordered[(index + 1) % ordered.length];
-                selectedLoopId = next.id;
-                selectLoop(next.id, false);
-                seekToLoopStart(next, true);
+            if (sectionLoopMode === "all") {
+                advanceSequentialLoop(true);
             } else {
                 seekToLoopStart(loop, true);
             }
@@ -332,7 +355,8 @@
                 start: pendingLoopStart,
                 end: t,
                 speed: media.playbackRate,
-                zoom: zoom
+                zoom: zoom,
+                sequenceSelected: sectionLoops.some(item => item.sequenceSelected === true)
             };
             sectionLoops.push(loop);
             selectedLoopId = loop.id;
@@ -376,6 +400,10 @@
                 }
             }
         }
+        if (sectionLoopMode === "all" &&
+            !getSequentialLoops().some(loop => loop.id === selectedLoopId)) {
+            selectFirstSequentialLoop(!media.paused);
+        }
         updateTimeline();
         schedulePersistentSave();
         showToast("Loop removed");
@@ -400,11 +428,16 @@
         sectionLoopMode = sectionLoopMode === "off" ? "single" :
             (sectionLoopMode === "single" ? "all" : "off");
         sectionLoopsEnabled = sectionLoopMode !== "off";
-        if (getSelectedLoop()) lastLoopTime = media.currentTime;
+        if (sectionLoopMode === "all") {
+            // Start every sequence cycle at its first eligible loop.
+            selectFirstSequentialLoop(!media.paused);
+        } else if (getSelectedLoop()) {
+            lastLoopTime = media.currentTime;
+        }
         schedulePersistentSave();
         updateTimeline();
         showToast("Section looping: " + (sectionLoopMode === "off" ? "OFF" :
-            sectionLoopMode === "single" ? "SELECTED LOOP" : "ALL LOOPS IN SEQUENCE"));
+            sectionLoopMode === "single" ? "SELECTED LOOP" : "LOOP SEQUENCE"));
     }
 
     //-------------------------------------------------------
@@ -474,7 +507,7 @@
             "height:46px; z-index:2147483646; background:rgba(0,0,0,0); border-radius:5px; user-select:none; box-sizing:border-box;");
         box.style.position = "fixed";
         const loopList = make(box,
-            "left:8px; right:78px; top:2px; height:18px; display:flex; align-items:center; gap:4px; overflow-x:auto; overflow-y:hidden; white-space:nowrap; scrollbar-width:thin;");
+            "left:8px; right:78px; top:2px; height:18px; display:flex; align-items:stretch; gap:3px; overflow:hidden; white-space:nowrap;");
         const status = make(box,
             "right:8px; top:4px; height:14px; color:#fff; font:10px/14px sans-serif; text-align:right; pointer-events:none;");
         const track = make(box, "left:10px; right:10px; top:22px; bottom:0; cursor:pointer; touch-action:none;");
@@ -650,26 +683,54 @@
         timeline.status.textContent = pendingLoopStart !== null
             ? "SET END (C)"
             : (sectionLoopMode === "single" ? "SELECTED LOOP" :
-                sectionLoopMode === "all" ? "ALL LOOPS" : "SECTIONS OFF");
+                sectionLoopMode === "all" ? "SEQUENCE " + getSequentialLoops().length + "/" + sectionLoops.length : "SECTIONS OFF");
         timeline.status.style.color = pendingLoopStart !== null
             ? "#fc3" : (sectionLoopMode !== "off" ? "#7fda91" : "#ccc");
 
         timeline.loopList.replaceChildren();
+        const widthPerTab = timeline.loopList.clientWidth / Math.max(1, sectionLoops.length);
+        const chipFontSize = Math.max(7, Math.min(11, 6 + widthPerTab / 22));
+        const checkboxSize = Math.max(7, Math.min(11, chipFontSize));
         sectionLoops.forEach((loop, index) => {
             const chip = document.createElement("div");
             const isSelected = loop.id === selectedLoopId;
             chip.style.cssText =
-                "display:inline-flex; flex:0 0 auto; align-items:center; gap:5px; height:17px; box-sizing:border-box; " +
-                "padding:0 5px; border-radius:3px; border:1px solid " +
+                "display:flex; flex:1 1 0; min-width:0; align-items:center; gap:" +
+                Math.max(1, chipFontSize * 0.3) + "px; height:17px; box-sizing:border-box; " +
+                "padding:0 " + Math.max(2, chipFontSize * 0.4) + "px; border-radius:3px; border:1px solid " +
                 (isSelected ? "#fff" : "#777") + "; background:" +
-                getLoopColor(index) + "; color:#111; font:11px/15px sans-serif; cursor:pointer;";
+                getLoopColor(index) + "; color:#111; font:" + chipFontSize + "px/" +
+                Math.max(9, chipFontSize + 4) + "px sans-serif; cursor:pointer; overflow:hidden;";
             chip.title = "Select loop " + (index + 1) + " and jump to its start";
             chip.addEventListener("click", ev => {
                 ev.preventDefault();
                 ev.stopPropagation();
                 selectLoop(loop.id, true);
             });
+
+            const include = document.createElement("input");
+            include.type = "checkbox";
+            include.checked = loop.sequenceSelected === true;
+            include.title = "Include in the sequence. If no loops are checked, all loops play.";
+            include.setAttribute("aria-label", "Include loop " + (index + 1) + " in the playback sequence");
+            include.style.cssText =
+                "flex:0 0 auto; width:" + checkboxSize + "px; height:" + checkboxSize +
+                "px; margin:0; padding:0; cursor:pointer; accent-color:#163;";
+            include.addEventListener("click", ev => ev.stopPropagation());
+            include.addEventListener("change", ev => {
+                ev.stopPropagation();
+                loop.sequenceSelected = include.checked;
+                if (sectionLoopMode === "all" &&
+                    !getSequentialLoops().some(item => item.id === selectedLoopId)) {
+                    selectFirstSequentialLoop(!media.paused);
+                }
+                schedulePersistentSave();
+                updateTimeline();
+            });
+            chip.appendChild(include);
+
             const label = document.createElement("span");
+            label.style.cssText = "min-width:0; flex:1 1 auto; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;";
             label.textContent =
                 (index + 1) + ": " +
                 formatTime(loop.start) + "–" + formatTime(loop.end) +
@@ -679,7 +740,7 @@
             const remove = document.createElement("span");
             remove.textContent = "×";
             remove.title = "Remove this loop";
-            remove.style.cssText = "font-weight:bold; padding:0 2px; cursor:pointer; color:#300;";
+            remove.style.cssText = "flex:0 0 auto; font-size:" + chipFontSize + "px; font-weight:bold; padding:0 2px; cursor:pointer; color:#300;";
             remove.addEventListener("click", ev => {
                 ev.preventDefault();
                 ev.stopPropagation();
@@ -829,13 +890,8 @@
         media.addEventListener("ended", () => {
             const loop = sectionLoopMode !== "off" ? getSelectedLoop() : null;
             if (!loop || loopSeekPending) return;
-            if (sectionLoopMode === "all" && sectionLoops.length > 1) {
-                const ordered = [...sectionLoops].sort((a, b) => a.start - b.start);
-                const index = ordered.findIndex(item => item.id === loop.id);
-                const next = ordered[(index + 1) % ordered.length];
-                selectLoop(next.id, false);
-                seekToLoopStart(next, true);
-            } else seekToLoopStart(loop, true);
+            if (sectionLoopMode === "all") advanceSequentialLoop(true);
+            else seekToLoopStart(loop, true);
         });
 
         let userInteracted = false;
@@ -1382,8 +1438,9 @@
             ["X / 6, then C / 9", "Create and save a new section loop"],
             ["Click loop chip", "Select loop; apply its own speed and zoom"],
             ["Shift+click loop range", "Switch to that loop and apply its speed/zoom"],
+            ["Checkbox on loop tab", "Choose sequence loops; none checked means all"],
             ["× on a loop chip", "Remove that loop"],
-            ["Shift+Z / Shift+9", "Cycle: off → selected loop → all loops in sequence"],
+            ["Shift+Z / Shift+9", "Cycle: off → selected loop → loop sequence"],
             ["Shift+X / Shift+C", "Clear all section loops"],
             ["Drag selected markers", "Move loop start / end (Shift: fine)"],
             ["Alt+Wheel", "Zoom (Shift+Alt: fine)"],
