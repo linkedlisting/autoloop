@@ -287,13 +287,11 @@
     let pendingLoopStart = Number.isFinite(storedState?.pendingLoopStart)
         ? storedState.pendingLoopStart : null;
     let nextLoopId = sectionLoops.reduce((max, loop) => Math.max(max, loop.id), 0) + 1;
-    // Loop-sequence mode is the default whenever saved loops exist. A mode
-    // explicitly chosen by the user is remembered and takes precedence.
+    // Only restore modes explicitly chosen by the user. Fresh installs, resets,
+    // and legacy snapshots that merely stored a default mode remain OFF.
     let sectionLoopModeUserSet = storedState?.sectionLoopModeUserSet === true;
-    // Restore the actual saved loop mode whenever present. A fresh install or
-    // reset has no explicit preference and therefore remains OFF by default.
-    let sectionLoopMode = storedState?.sectionLoopMode === "all" ? "all" :
-        (storedState?.sectionLoopMode === "single" && sectionLoops.length > 0 ? "single" : "off");
+    let sectionLoopMode = sectionLoopModeUserSet && storedState?.sectionLoopMode === "all" ? "all" :
+        (sectionLoopModeUserSet && storedState?.sectionLoopMode === "single" && sectionLoops.length > 0 ? "single" : "off");
     let sectionLoopsEnabled = sectionLoopMode !== "off";
     let lastLoopTime = 0;
     let loopSeekPending = false;
@@ -559,13 +557,13 @@
             showToast("Create a loop first (X/9 = start, C/6 = end)");
             return;
         }
-        // Cycle order: OFF → LOOP SEQUENCE (checked tabs) → SELECTED LOOP → OFF.
+        // Cycle order: OFF → LOOP SELECTION (checked tabs) → LOOP SELECTED → OFF.
         sectionLoopMode = sectionLoopMode === "off" ? "all" :
             (sectionLoopMode === "all" ? "single" : "off");
         sectionLoopModeUserSet = true;
         sectionLoopsEnabled = sectionLoopMode !== "off";
         if (sectionLoopMode === "all") {
-            // Start every sequence cycle at its first eligible loop.
+            // Start each selection cycle at its first eligible loop.
             selectFirstSequentialLoop(!media.paused);
         } else if (getSelectedLoop()) {
             lastLoopTime = media.currentTime;
@@ -573,7 +571,7 @@
         savePersistentState();
         updateTimeline();
         showToast("Section looping: " + (sectionLoopMode === "off" ? "OFF" :
-            sectionLoopMode === "single" ? "SELECTED LOOP" : "LOOP SEQUENCE"));
+            sectionLoopMode === "single" ? "LOOP SELECTED" : "LOOP SELECTION"));
     }
 
     //-------------------------------------------------------
@@ -1201,8 +1199,8 @@
 
         timeline.status.textContent = pendingLoopStart !== null
             ? "SET END (C)"
-            : (sectionLoopMode === "single" ? "SELECTED LOOP" :
-                sectionLoopMode === "all" ? "SEQUENCE " + getSequentialLoops().length + "/" + sectionLoops.length : "SECTIONS OFF");
+            : (sectionLoopMode === "single" ? "LOOP SELECTED" :
+                sectionLoopMode === "all" ? "LOOP SELECTION " + getSequentialLoops().length + "/" + sectionLoops.length : "SECTIONS OFF");
         timeline.status.style.color = pendingLoopStart !== null
             ? "#fc3" : (sectionLoopMode !== "off" ? "#7fda91" : "#ccc");
 
