@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Auto-Scaler (top & bottom) 3
 // @namespace    http://tampermonkey.net/
-// @version      7.69
+// @version      7.70
 // @downloadURL  https://raw.githubusercontent.com/linkedlisting/autoloop/main/autoloop.js
 // @homepageURL  https://github.com/linkedlisting/autoloop
 // @description  Auto-fit images/videos. Persistent loop chapters with per-loop speed and zoom, Shift+click a timeline loop range to switch to it, draggable transparent timeline, Shift+wheel frame stepping, and Shift+F5 reset that preserves loop chapters.
@@ -690,6 +690,11 @@
         if (idle === overlaysIdle) return;
         overlaysIdle = idle;
         media.controls = overlayOn && !idle;
+        if (timeline?.box) {
+            timeline.box.style.transition = "opacity 180ms ease";
+            timeline.box.style.opacity = idle ? "0" : "1";
+            timeline.box.style.pointerEvents = idle ? "none" : "auto";
+        }
         if (isMediaReady()) scaleMedia();
     }
 
@@ -1026,7 +1031,7 @@
             return el;
         };
         const box = make(document.body,
-            "height:64px; z-index:2147483646; background:rgba(0,0,0,0); border-radius:5px; user-select:none; box-sizing:border-box;");
+            "height:64px; z-index:2147483646; background:rgba(0,0,0,0); border-radius:5px; user-select:none; box-sizing:border-box; opacity:1; transition:opacity 180ms ease;");
         box.style.position = "fixed";
         const loopList = make(box,
             "left:8px; right:8px; top:22px; height:18px; display:flex; align-items:stretch; gap:3px; overflow:hidden; white-space:nowrap;");
