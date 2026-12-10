@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Auto-Scaler (top & bottom) 3
 // @namespace    http://tampermonkey.net/
-// @version      7.30
+// @version      7.31
 // @downloadURL  https://raw.githubusercontent.com/linkedlisting/autoloop/main/autoloop.js
 // @homepageURL  https://github.com/linkedlisting/autoloop
 // @description  Auto-fit images/videos. Persistent loop chapters with per-loop speed and zoom, Shift+click a timeline loop range to switch to it, draggable transparent timeline, Shift+wheel frame stepping, and Shift+F5 reset that preserves loop chapters.
@@ -347,6 +347,18 @@
         if (isStart) {
             pendingLoopStart = t;
             showToast("New loop start: " + formatTime(t) + " (press C/6 to save end)");
+        } else if (pendingLoopStart === null && sectionLoops.length > 0) {
+            // Pressing C after a completed loop starts the next loop one
+            // displayed frame after the latest saved loop's end.
+            const previous = sectionLoops.reduce((latest, loop) =>
+                !latest || loop.end > latest.end ? loop : latest, null);
+            const nextStart = previous.end + getFrameDuration();
+            if (isFinite(media.duration) && nextStart >= media.duration) {
+                showToast("No room for another loop after the last saved section");
+            } else {
+                pendingLoopStart = nextStart;
+                showToast("Next loop start: " + formatTime(nextStart) + " (press C/6 again to save end)");
+            }
         } else if (pendingLoopStart === null) {
             showToast("Press X/9 to set a new loop start first");
         } else if (t <= pendingLoopStart + 0.05) {
@@ -369,6 +381,45 @@
         }
         updateTimeline();
         schedulePersistentSave();
+    }
+
+    function splitSelectedLoopAtCurrentTime() {
+        const loop = getSelectedLoop();
+        if (!loop) {
+            showToast("Select a loop before splitting (Ctrl+B)");
+            return;
+        }
+
+        const splitAt = media.currentTime;
+        const minimumPartLength = Math.max(0.05, getFrameDuration() * 1.5);
+        if (splitAt - loop.start < minimumPartLength ||
+            loop.end - splitAt < minimumPartLength) {
+            showToast("Move the playhead further inside the selected loop to split it");
+            return;
+        }
+
+        const index = sectionLoops.findIndex(item => item.id === loop.id);
+        const secondPart = {
+            id: nextLoopId++,
+            start: splitAt,
+            end: loop.end,
+            speed: loop.speed,
+            zoom: loop.zoom,
+            sequenceSelected: loop.sequenceSelected === true
+        };
+        loop.end = splitAt;
+        sectionLoops.splice(index + 1, 0, secondPart);
+
+        if (sectionLoopMode === "all" &&
+            !getSequentialLoops().some(item => item.id === secondPart.id)) {
+            selectFirstSequentialLoop(!media.paused);
+        } else {
+            selectLoop(secondPart.id, false, false);
+        }
+
+        updateTimeline();
+        schedulePersistentSave();
+        showToast("Loop split into two sections at " + formatTime(splitAt));
     }
 
     function removeLoop(id) {
@@ -1129,10 +1180,9 @@
     let frameStepBase = null;
     let lastFrameStepDirection = 0;
 
-    // Shift+wheel: one frame per standard wheel notch.
-    // Ctrl+Shift+wheel: five times as many frames.
+    // Shift+wheel: exactly one frame for each recognized wheel notch,
+    // regardless of whether Ctrl or Alt is also held.
     const FRAME_WHEEL_DELTA = 100;
-    const FRAME_WHEEL_CTRL_MULTIPLIER = 5;
     let frameWheelAccumulator = 0;
     let frameWheelDirection = 0;
 
@@ -1163,7 +1213,7 @@
         lastFrameStepDirection = direction;
     }
 
-    function stepFramesFromWheel(delta, ctrlKey, deltaMode) {
+    function stepFramesFromWheel(delta, deltaMode) {
         let amount = Math.abs(delta);
 
         if (deltaMode === 1) amount *= 40;
@@ -1179,14 +1229,12 @@
             frameWheelDirection = direction;
         }
 
-        const multiplier = ctrlKey ? FRAME_WHEEL_CTRL_MULTIPLIER : 1;
-        frameWheelAccumulator += amount / FRAME_WHEEL_DELTA * multiplier;
+        frameWheelAccumulator += amount;
+        if (frameWheelAccumulator < FRAME_WHEEL_DELTA) return;
 
-        const steps = Math.floor(frameWheelAccumulator);
-        if (steps < 1) return;
-
-        frameWheelAccumulator -= steps;
-        stepFrame(direction, false, steps);
+        // Do not turn a single high-delta event into a multi-frame jump.
+        frameWheelAccumulator = 0;
+        stepFrame(direction, false, 1);
     }
 
     //-------------------------------------------------------
@@ -1429,8 +1477,10 @@
             ["Hold Ctrl+Shift+← / Ctrl+Middle mouse", BOOST_RATE + "x backwards"],
             ["Shift + V / Middle / Ctrl+Middle", BOOST_RATE_SHIFT + "x (same direction)"],
             ["Wheel", "Playback speed"],
-            ["Shift+Wheel", "Frame forward / backward"],
-            ["Ctrl+Shift+Wheel", "Faster frame stepping (5x)"],
+            ["Shift+Wheel", "Previous / next frame (one at a time)"],
+            ["Ctrl+Wheel", "Zoom"],
+            ["Alt+Wheel", "Pan vertically"],
+            ["Ctrl+B", "Split the selected loop at the playhead"],
             ["↑ ↓ / Ctrl+← →", "Volume"],
             ["Ctrl + double ← / →", "Volume 0 / max"],
             ["← → (overlay off)", "Seek " + SEEK_STEP + " s (Shift: " + SEEK_STEP_SHORT + " s)"],
@@ -1445,7 +1495,6 @@
             ["Shift+Z / Shift+9", "Cycle: off → selected loop → loop sequence"],
             ["Shift+X / Shift+C", "Clear all section loops"],
             ["Drag selected markers", "Move loop start / end (Shift: fine)"],
-            ["Alt+Wheel", "Zoom (Shift+Alt: fine)"],
             ["Ctrl+Shift+← →", "Pan horizontally"],
             ["Ctrl+↑ ↓", "Pan vertically (+Shift: fine)"]
         ];
@@ -1457,7 +1506,6 @@
         ];
 
         const commonKeys = [
-            ["Ctrl+Wheel", "Pan vertically (+Shift: fine)"],
             ["Right drag / Ctrl+drag", "Pan"],
             ["Left click", isVideo ? "Play / pause + constraints on/off" : "Constraints on/off"],
             ["Right click", "Switch constraint axis"],
@@ -1765,6 +1813,15 @@
         ) {
             const key = ev.key.toLowerCase();
 
+            // Ctrl+B: split the selected loop at the current playhead.
+            if (ev.ctrlKey && !ev.altKey && !ev.metaKey &&
+                !ev.shiftKey && key === "b") {
+                if (!ev.repeat) splitSelectedLoopAtCurrentTime();
+                ev.preventDefault();
+                ev.stopPropagation();
+                return;
+            }
+
             // N: toggle overlay (native controls)
             if (key === "n") {
                 if (!ev.repeat) toggleOverlay();
@@ -1787,7 +1844,7 @@
                 return;
             }
 
-            // X/9: start a new section loop; C/6: save its end. Shift+X/C clears all.
+            // X/9: start a loop; C/6 closes it, or starts the next one after the prior end.
             if (["x", "c", "6", "9"].includes(key)) {
                 if (!ev.repeat) {
                     if ((key === "x" || key === "c") && ev.shiftKey) clearLoopPoints();
@@ -2007,133 +2064,72 @@
     }
 
     //-------------------------------------------------------
-    // Mouse wheel: video Shift+wheel steps frames; plain wheel adjusts speed. Images zoom.
+    // Mouse wheel: Shift steps frames on video, plain wheel changes video speed,
+    // Ctrl+wheel zooms, and Alt+wheel pans.
     //-------------------------------------------------------
     window.addEventListener("wheel", (ev) => {
         // With Shift held, some browsers report the wheel as deltaX instead of deltaY.
         const delta = ev.deltaY !== 0 ? ev.deltaY : ev.deltaX;
 
-        // Video: Shift + wheel steps frames. Wheel up advances and wheel down
-        // goes backwards. Ctrl+Shift makes the frame stepping five times faster.
-        // Alt+Shift is reserved for fine zoom.
-        if (
-            isVideo &&
-            ev.shiftKey &&
-            !ev.altKey
-        ) {
-            stepFramesFromWheel(
-                delta,
-                ev.ctrlKey,
-                ev.deltaMode
-            );
-
+        // Shift always steps exactly one frame per recognized wheel notch,
+        // including Ctrl+Shift and Alt+Shift combinations.
+        if (isVideo && ev.shiftKey) {
+            stepFramesFromWheel(delta, ev.deltaMode);
             ev.preventDefault();
             return;
         }
 
-        // Video: plain wheel changes playback speed. Alt+wheel zooms.
-        if (
-            isVideo &&
-            !ev.ctrlKey &&
-            !ev.shiftKey &&
-            !ev.altKey
-        ) {
+        // Unmodified wheel on video remains the playback-speed control.
+        if (isVideo && !ev.ctrlKey && !ev.altKey) {
             const now = performance.now();
-
-            if (
-                delta !== 0 &&
-                now - lastSpeedTime >= SPEED_WHEEL_MS
-            ) {
+            if (delta !== 0 && now - lastSpeedTime >= SPEED_WHEEL_MS) {
                 lastSpeedTime = now;
-
-                changeSpeed(
-                    delta < 0 ? 1 : -1
-                );
+                changeSpeed(delta < 0 ? 1 : -1);
             }
-
             ev.preventDefault();
             return;
         }
 
         // Capture free-mode state BEFORE switchToFreeMode() syncs from DOM.
-        // On the very first scroll (fit mode → free mode), the DOM read in switchToFreeMode
-        // can introduce a fractional-pixel discrepancy that cursor-anchored math amplifies
-        // into a visible jump. Fall back to screen-center anchor for that transition.
         const alreadyFree = (mode === 2);
         switchToFreeMode();
 
-        if (ev.ctrlKey) {
-            // Ctrl + wheel: pan up/down
+        if (ev.altKey) {
+            // Alt + wheel: pan vertically.
             const step = ev.shiftKey ? 10 : 50;
+            if (delta < 0) panY += step;
+            else panY -= step;
 
-            if (delta < 0) {
-                panY += step;
-            } else {
-                panY -= step;
-            }
-
-            if (constraintsEnabled) {
-                constrainPan();
-            }
-
+            if (constraintsEnabled) constrainPan();
             scaleMedia();
         } else {
-            // Regular wheel: zoom centered on cursor position
+            // Ctrl + wheel (or unmodified image wheel): zoom around the cursor.
             const oldZoom = zoom;
-
-            // Images: Shift gives fine zoom. For videos, Alt is the zoom modifier
-            // and Alt+Shift gives fine zoom; Shift alone is reserved for frame stepping.
             const fineZoom = ev.shiftKey;
             const zoomFactor = fineZoom ? 1.02 : 1.1;
 
-            if (delta < 0) {
-                zoom *= zoomFactor;
-            } else {
-                zoom /= zoomFactor;
-            }
+            if (delta < 0) zoom *= zoomFactor;
+            else zoom /= zoomFactor;
 
             if (constraintsEnabled) {
                 const minZoom = getMinZoom();
-
-                zoom = Math.max(
-                    minZoom,
-                    Math.min(zoom, 20)
-                );
+                zoom = Math.max(minZoom, Math.min(zoom, 20));
             } else {
                 zoom = Math.min(zoom, 20);
             }
 
-            // Use cursor anchor when already in free mode (smooth, cursor-relative zoom).
-            // Use screen center when transitioning from fit mode (avoids snap on first scroll).
-            const anchorX = alreadyFree
-                ? ev.clientX
-                : window.innerWidth / 2;
+            // Use cursor anchor when already in free mode; screen center when
+            // transitioning from fit mode to avoid a visible first-scroll jump.
+            const anchorX = alreadyFree ? ev.clientX : window.innerWidth / 2;
+            const anchorY = alreadyFree ? ev.clientY : window.innerHeight / 2;
 
-            const anchorY = alreadyFree
-                ? ev.clientY
-                : window.innerHeight / 2;
+            panX = anchorX + (panX - anchorX) * (zoom / oldZoom);
+            panY = anchorY + (panY - anchorY) * (zoom / oldZoom);
 
-            panX =
-                anchorX +
-                (panX - anchorX) *
-                (zoom / oldZoom);
+            if (constraintsEnabled) constrainPan();
 
-            panY =
-                anchorY +
-                (panY - anchorY) *
-                (zoom / oldZoom);
-
-            if (constraintsEnabled) {
-                constrainPan();
-            }
-
-            const activeLoop = isVideo
-                ? getSelectedLoop()
-                : null;
-
-            if (activeLoop) {
-                activeLoop.zoom = zoom;
-            }
+            const activeLoop = isVideo ? getSelectedLoop() : null;
+            if (activeLoop) activeLoop.zoom = zoom;
 
             scaleMedia();
             schedulePersistentSave();
