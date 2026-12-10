@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Auto-Scaler (top & bottom) 3
 // @namespace    http://tampermonkey.net/
-// @version      7.47
+// @version      7.48
 // @downloadURL  https://raw.githubusercontent.com/linkedlisting/autoloop/main/autoloop.js
 // @homepageURL  https://github.com/linkedlisting/autoloop
 // @description  Auto-fit images/videos. Persistent loop chapters with per-loop speed and zoom, Shift+click a timeline loop range to switch to it, draggable transparent timeline, Shift+wheel frame stepping, and Shift+F5 reset that preserves loop chapters.
@@ -146,6 +146,7 @@
                 selectedLoopId,
                 sectionLoopsEnabled: sectionLoopMode !== "off",
                 sectionLoopMode,
+                sectionLoopModeUserSet,
                 pendingLoopStart,
                 overlayOn,
                 nativeLoop: isVideo ? media.loop : null,
@@ -213,8 +214,13 @@
     let pendingLoopStart = Number.isFinite(storedState?.pendingLoopStart)
         ? storedState.pendingLoopStart : null;
     let nextLoopId = sectionLoops.reduce((max, loop) => Math.max(max, loop.id), 0) + 1;
-    let sectionLoopMode = storedState?.sectionLoopMode === "all" ? "all" :
-        ((storedState?.sectionLoopMode === "single" || storedState?.sectionLoopsEnabled === true) && sectionLoops.length > 0 ? "single" : "off");
+    // Loop-sequence mode is the default whenever saved loops exist. A mode
+    // explicitly chosen by the user is remembered and takes precedence.
+    let sectionLoopModeUserSet = storedState?.sectionLoopModeUserSet === true;
+    let sectionLoopMode = sectionLoopModeUserSet
+        ? (storedState?.sectionLoopMode === "all" ? "all" :
+            (storedState?.sectionLoopMode === "single" && sectionLoops.length > 0 ? "single" : "off"))
+        : (sectionLoops.length > 0 ? "all" : "off");
     let sectionLoopsEnabled = sectionLoopMode !== "off";
     let lastLoopTime = 0;
     let loopSeekPending = false;
@@ -376,6 +382,12 @@
             };
             sectionLoops.push(loop);
             selectedLoopId = loop.id;
+            if (!sectionLoopModeUserSet) {
+                // As soon as the first loop exists, the default is to play the
+                // complete loop sequence rather than leave section looping off.
+                sectionLoopMode = "all";
+                sectionLoopsEnabled = true;
+            }
             pendingLoopStart = null;
             lastLoopTime = loop.start;
             showToast("Saved loop " + sectionLoops.length + ": " +
@@ -482,6 +494,7 @@
         }
         sectionLoopMode = sectionLoopMode === "off" ? "single" :
             (sectionLoopMode === "single" ? "all" : "off");
+        sectionLoopModeUserSet = true;
         sectionLoopsEnabled = sectionLoopMode !== "off";
         if (sectionLoopMode === "all") {
             // Start every sequence cycle at its first eligible loop.
@@ -2916,9 +2929,14 @@
             loop.zoom = defaultFitZoom;
         }
 
-        // Preserve the saved chapter list and current chapter selection.
-        sectionLoopMode = "off";
-        sectionLoopsEnabled = false;
+        // Preserve saved chapters and restore the default loop-sequence mode.
+        sectionLoopMode = sectionLoops.length > 0 ? "all" : "off";
+        sectionLoopsEnabled = sectionLoopMode !== "off";
+        sectionLoopModeUserSet = false;
+        if (sectionLoopMode === "all") {
+            const firstSequenceLoop = getSequentialLoops()[0];
+            if (firstSequenceLoop) selectLoop(firstSequenceLoop.id, false, false);
+        }
         pendingLoopStart = null;
 
         // Reset general playback preferences.
