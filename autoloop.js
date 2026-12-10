@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Auto-Scaler (top & bottom) 3
 // @namespace    http://tampermonkey.net/
-// @version      7.76
+// @version      7.77
 // @downloadURL  https://raw.githubusercontent.com/linkedlisting/autoloop/main/autoloop.js
 // @homepageURL  https://github.com/linkedlisting/autoloop
 // @description  Auto-fit images/videos. Persistent loop chapters with per-loop speed and zoom, Shift+click a timeline loop range to switch to it, draggable transparent timeline, Shift+wheel frame stepping, and Shift+F5 reset that preserves loop chapters.
@@ -1136,9 +1136,9 @@
         make(track, "left:0; right:0; top:10px; height:4px; background:rgba(220,220,220,0.65); border-radius:3px;");
         const segments = make(track, "left:0; right:0; top:0; bottom:0; pointer-events:none;");
         const head = make(track,
-            "top:1px; width:14px; margin-left:-7px; height:22px; " +
-            "background:linear-gradient(to right, transparent 5px, #fff 5px, #fff 8px, transparent 8px); " +
-            "z-index:6; cursor:ew-resize; touch-action:none; pointer-events:none;");
+            "top:2px; width:4px; margin-left:-2px; height:10px; border-radius:3px; " +
+            "background:#fff; box-shadow:0 0 0 1px #00e5ff, 0 0 7px 3px rgba(0,229,255,.9); " +
+            "z-index:110; cursor:default; touch-action:none; pointer-events:none; display:none;");
         const handle = color => make(track,
             "top:1px; width:10px; margin-left:-5px; height:22px; border-radius:3px; cursor:ew-resize; touch-action:none; z-index:5; background:" + color + ";");
         timeline = { box, loopList, status, selectAllButton, deselectAllButton, modeIcons, exportButton, track, segments, head, start: handle("#3c6"), end: handle("#e55") };
@@ -1324,7 +1324,37 @@
 
     function updatePlayhead() {
         if (!timeline || !isFinite(media.duration)) return;
+        const selected = getSelectedLoop();
+        const isOnSelectedLoop = !!selected &&
+            media.currentTime >= selected.start &&
+            media.currentTime <= selected.end;
+        if (media.paused || !isOnSelectedLoop) {
+            timeline.head.style.display = "none";
+            return;
+        }
+
+        // Match the playhead's vertical position to the selected loop's lane,
+        // not to another overlapping loop that happens to share this time.
+        const ordered = sectionLoops.slice().sort((a, b) =>
+            a.start - b.start || a.end - b.end || a.id - b.id
+        );
+        const laneEnds = [];
+        let selectedLane = 0;
+        ordered.forEach(loop => {
+            let lane = laneEnds.findIndex(end => end <= loop.start);
+            if (lane < 0) lane = laneEnds.length;
+            laneEnds[lane] = loop.end;
+            if (loop.id === selected.id) selectedLane = lane;
+        });
+        const laneCount = Math.max(1, laneEnds.length);
+        const trackHeight = parseFloat(timeline.track.style.height) || Math.max(22, laneCount * 14 + 4);
+        const laneStride = (trackHeight - 4) / laneCount;
+        const barHeight = Math.min(10, Math.max(3, laneStride - 4));
+        const barTop = 2 + selectedLane * laneStride + (laneStride - barHeight) / 2;
+        timeline.head.style.top = barTop + "px";
+        timeline.head.style.height = barHeight + "px";
         timeline.head.style.left = (media.currentTime / media.duration * 100) + "%";
+        timeline.head.style.display = "block";
     }
 
     function updateTimeline() {
@@ -1557,6 +1587,8 @@
             timeline.start.style.left = (selected.start / media.duration * 100) + "%";
             timeline.end.style.left = (selected.end / media.duration * 100) + "%";
         }
+
+        updatePlayhead();
 
         if (pendingLoopStart !== null) {
             if (!timeline.pending) {
