@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Auto-Scaler (top & bottom) 3
 // @namespace    http://tampermonkey.net/
-// @version      7.68
+// @version      7.69
 // @downloadURL  https://raw.githubusercontent.com/linkedlisting/autoloop/main/autoloop.js
 // @homepageURL  https://github.com/linkedlisting/autoloop
 // @description  Auto-fit images/videos. Persistent loop chapters with per-loop speed and zoom, Shift+click a timeline loop range to switch to it, draggable transparent timeline, Shift+wheel frame stepping, and Shift+F5 reset that preserves loop chapters.
@@ -1060,8 +1060,27 @@
             () => setAllLoopSelection(false)
         );
 
-        // Put both bulk-selection controls immediately to the left of the tabs.
-        // Measure the actual rendered button group so the tabs never overlap it.
+        // Compact mode indicators sit between the bulk-selection buttons and tabs.
+        // The active symbol is highlighted and each symbol has a descriptive tooltip.
+        const modeIcons = {};
+        const modeIconGroup = document.createElement("div");
+        modeIconGroup.style.cssText = "display:flex; align-items:center; gap:5px; height:16px; margin:0 2px;";
+        [
+            ["off", "■", "Sections OFF"],
+            ["all", "↻", "LOOP SELECTION: checked clips in sequence"],
+            ["single", "↺", "LOOP SELECTED: repeat active clip"]
+        ].forEach(([mode, glyph, title]) => {
+            const icon = document.createElement("span");
+            icon.textContent = glyph;
+            icon.title = title;
+            icon.style.cssText = "display:inline-flex; align-items:center; justify-content:center; min-width:10px; height:14px; color:#777; font: bold 13px/14px sans-serif; opacity:.55;";
+            modeIconGroup.appendChild(icon);
+            modeIcons[mode] = icon;
+        });
+        selectionActions.appendChild(modeIconGroup);
+
+        // Put the bulk-selection controls and mode indicators immediately to the left
+        // of the tabs. Measure the rendered group so the tabs never overlap it.
         const selectionActionsWidth = selectionActions.getBoundingClientRect().width;
         loopList.style.left = Math.ceil(selectionActionsWidth + 16) + "px";
 
@@ -1085,7 +1104,7 @@
             "z-index:6; cursor:ew-resize; touch-action:none; pointer-events:none;");
         const handle = color => make(track,
             "top:1px; width:10px; margin-left:-5px; height:22px; border-radius:3px; cursor:ew-resize; touch-action:none; z-index:5; background:" + color + ";");
-        timeline = { box, loopList, status, selectAllButton, deselectAllButton, exportButton, track, segments, head, start: handle("#3c6"), end: handle("#e55") };
+        timeline = { box, loopList, status, selectAllButton, deselectAllButton, modeIcons, exportButton, track, segments, head, start: handle("#3c6"), end: handle("#e55") };
 
         // Ctrl+wheel over the loop tabs selects the previous/next tab instead
         // of zooming the video. The normal Ctrl+wheel zoom remains active elsewhere.
@@ -1303,6 +1322,14 @@
                 sectionLoopMode === "all" ? "LOOP SELECTION " + getSequentialLoops().length + "/" + sectionLoops.length : "SECTIONS OFF");
         timeline.status.style.color = pendingLoopStart !== null
             ? "#fc3" : (sectionLoopMode !== "off" ? "#7fda91" : "#ccc");
+
+        for (const [mode, icon] of Object.entries(timeline.modeIcons)) {
+            const active = sectionLoopMode === mode;
+            icon.style.color = active ? (mode === "off" ? "#ddd" : "#7fda91") : "#777";
+            icon.style.opacity = active ? "1" : ".4";
+            icon.style.textShadow = active ? "0 0 4px currentColor" : "none";
+            icon.setAttribute("aria-label", icon.title + (active ? " (active)" : ""));
+        }
 
         timeline.loopList.replaceChildren();
         // Keep tabs compact when there are only a few loops, then let flexbox
