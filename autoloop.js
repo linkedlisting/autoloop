@@ -1805,6 +1805,14 @@
     // Key handler (arrow keys + video hotkeys)
     //-------------------------------------------------------
     window.addEventListener("keydown", (ev) => {
+        if (isVideo && ev.ctrlKey && !ev.altKey && !ev.metaKey &&
+            !ev.shiftKey && ev.key.toLowerCase() === "b") {
+            if (!ev.repeat) splitSelectedLoopAtCurrentTime();
+            ev.preventDefault();
+            ev.stopPropagation();
+            return;
+        }
+
         if (
             isVideo &&
             !ev.ctrlKey &&
@@ -1812,15 +1820,6 @@
             !ev.metaKey
         ) {
             const key = ev.key.toLowerCase();
-
-            // Ctrl+B: split the selected loop at the current playhead.
-            if (ev.ctrlKey && !ev.altKey && !ev.metaKey &&
-                !ev.shiftKey && key === "b") {
-                if (!ev.repeat) splitSelectedLoopAtCurrentTime();
-                ev.preventDefault();
-                ev.stopPropagation();
-                return;
-            }
 
             // N: toggle overlay (native controls)
             if (key === "n") {
