@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Auto-Scaler (top & bottom) 3
 // @namespace    http://tampermonkey.net/
-// @version      7.56
+// @version      7.57
 // @downloadURL  https://raw.githubusercontent.com/linkedlisting/autoloop/main/autoloop.js
 // @homepageURL  https://github.com/linkedlisting/autoloop
 // @description  Auto-fit images/videos. Persistent loop chapters with per-loop speed and zoom, Shift+click a timeline loop range to switch to it, draggable transparent timeline, Shift+wheel frame stepping, and Shift+F5 reset that preserves loop chapters.
@@ -2031,7 +2031,7 @@
             ["Shift+click loop range", "Switch to that loop and apply its speed/zoom"],
             ["Left half of tab / Ctrl+click tab", "Toggle sequence inclusion; none checked means all"],
             ["× on a loop chip", "Remove that loop"],
-            ["Shift+Z / Ctrl+9 (number row or numpad)", "Cycle: off → loop sequence → selected loop"],
+            ["Shift+6 / Ctrl+9 / Shift+Z", "Cycle: off → loop selection → loop selected"],
             ["Shift+X / Shift+C", "Clear all section loops"],
             ["Drag selected markers", "Move loop start / end (Shift: fine)"],
             ["Ctrl+Shift+← →", "Pan horizontally"],
@@ -2342,14 +2342,18 @@
     });
 
     //-------------------------------------------------------
-    // Ctrl+9: cycle section-loop playback mode.
-    // Support both the number row and numpad. Capture this shortcut before
-    // the page can intercept the key event; Shift+Z remains as an alternative.
+    // Ctrl+9 and Shift+6: cycle section-loop playback mode.
+    // Support both the number row and numpad, and capture before the page
+    // can intercept either shortcut. Shift+Z remains another alternative.
     //-------------------------------------------------------
     window.addEventListener("keydown", ev => {
         const isCtrlNine = ev.ctrlKey &&
             (ev.code === "Digit9" || ev.code === "Numpad9" || ev.key === "9");
-        if (!isVideo || !isCtrlNine || ev.shiftKey || ev.altKey || ev.metaKey) return;
+        const isShiftSix = ev.shiftKey &&
+            (ev.code === "Digit6" || ev.code === "Numpad6" || ev.key === "^" || ev.key === "&");
+        if (!isVideo || (!isCtrlNine && !isShiftSix) ||
+            (isCtrlNine && (ev.shiftKey || ev.altKey || ev.metaKey)) ||
+            (isShiftSix && (ev.ctrlKey || ev.altKey || ev.metaKey))) return;
 
         if (!ev.repeat) toggleSectionLoops();
         ev.preventDefault();
