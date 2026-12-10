@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Auto-Scaler (top & bottom) 3
 // @namespace    http://tampermonkey.net/
-// @version      7.81
+// @version      7.82
 // @downloadURL  https://raw.githubusercontent.com/linkedlisting/autoloop/main/autoloop.js
 // @homepageURL  https://github.com/linkedlisting/autoloop
 // @description  Auto-fit images/videos. Persistent loop chapters with per-loop speed and zoom, Shift+click a timeline loop range to switch to it, draggable transparent timeline, Shift+wheel frame stepping, and Shift+F5 reset that preserves loop chapters.
@@ -80,7 +80,7 @@
 
     // Hold V, middle mouse button or Alt+Shift+Right: temporary playback speed while held
     const BOOST_RATE = 2;
-    const BOOST_RATE_SHIFT = 3; // Shift + V / middle mouse, both directions
+    const BOOST_RATE_SHIFT = 4; // Shift + V / middle mouse, both directions
 
     // How long the key map (B) stays on screen (ms)
     const KEYMAP_MS = 8000;
