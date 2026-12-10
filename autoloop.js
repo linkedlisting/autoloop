@@ -350,7 +350,10 @@
         if (index < 0) return;
         const wasSelected = selectedLoopId === id;
         sectionLoops.splice(index, 1);
-        if (sectionLoops.length === 0) sectionLoopsEnabled = false;
+        if (sectionLoops.length === 0) {
+            sectionLoopMode = "off";
+            sectionLoopsEnabled = false;
+        }
         if (wasSelected) {
             const next = sectionLoops[Math.min(index, sectionLoops.length - 1)];
             selectedLoopId = next ? next.id : null;
@@ -382,6 +385,7 @@
         sectionLoops.length = 0;
         selectedLoopId = null;
         pendingLoopStart = null;
+        sectionLoopMode = "off";
         sectionLoopsEnabled = false;
         updateTimeline();
         schedulePersistentSave();
@@ -2402,6 +2406,7 @@
         }
 
         // Preserve the saved chapter list and current chapter selection.
+        sectionLoopMode = "off";
         sectionLoopsEnabled = false;
         pendingLoopStart = null;
 
