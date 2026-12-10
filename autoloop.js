@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Auto-Scaler (top & bottom) 3
 // @namespace    http://tampermonkey.net/
-// @version      7.36
+// @version      7.37
 // @downloadURL  https://raw.githubusercontent.com/linkedlisting/autoloop/main/autoloop.js
 // @homepageURL  https://github.com/linkedlisting/autoloop
 // @description  Auto-fit images/videos. Persistent loop chapters with per-loop speed and zoom, Shift+click a timeline loop range to switch to it, draggable transparent timeline, Shift+wheel frame stepping, and Shift+F5 reset that preserves loop chapters.
@@ -233,8 +233,8 @@
     // loop participates. Playback order follows the loops' start times.
     function getSequentialLoops() {
         const selected = sectionLoops.filter(loop => loop.sequenceSelected === true);
-        return [...(selected.length > 0 ? selected : sectionLoops)]
-            .sort((a, b) => a.start - b.start || a.id - b.id);
+        const sequence = selected.length > 0 ? selected : sectionLoops;
+        return sequence.slice().sort((a, b) => a.start - b.start || a.id - b.id);
     }
 
     function selectFirstSequentialLoop(resumePlayback) {
@@ -992,9 +992,14 @@
             include.addEventListener("change", ev => {
                 ev.stopPropagation();
                 loop.sequenceSelected = include.checked;
-                if (sectionLoopMode === "all" &&
-                    !getSequentialLoops().some(item => item.id === selectedLoopId)) {
+                if (sectionLoopMode === "all") {
+                    // Rebuild the sequence from its first item after every
+                    // checkbox change. With none checked, getSequentialLoops()
+                    // deliberately falls back to every saved loop.
                     selectFirstSequentialLoop(!media.paused);
+                    const hasCheckedLoops = sectionLoops.some(item => item.sequenceSelected === true);
+                    showToast("Loop sequence: " + getSequentialLoops().length +
+                        (hasCheckedLoops ? " selected loop(s)" : " all loops (none checked)"));
                 }
                 schedulePersistentSave();
                 updateTimeline();
