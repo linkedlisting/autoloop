@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Auto-Scaler (top & bottom) 3
 // @namespace    http://tampermonkey.net/
-// @version      7.82
+// @version      7.83
 // @downloadURL  https://raw.githubusercontent.com/linkedlisting/autoloop/main/autoloop.js
 // @homepageURL  https://github.com/linkedlisting/autoloop
 // @description  Auto-fit images/videos. Persistent loop chapters with per-loop speed and zoom, Shift+click a timeline loop range to switch to it, draggable transparent timeline, Shift+wheel frame stepping, and Shift+F5 reset that preserves loop chapters.
@@ -121,6 +121,13 @@
     //-------------------------------------------------------
     // Each media URL gets its own persistent settings record, including standalone pictures.
     const PERSIST_KEY = "autoScalerState:v3:" + encodeURIComponent(location.href.split("#")[0]);
+    // Images get a second view-state key based on the image resource itself,
+    // rather than the containing page URL. This keeps zoom, pan and constraint
+    // preferences attached to the same image when it is opened through a
+    // different page or URL wrapper.
+    const IMAGE_VIEW_PERSIST_KEY = !isVideo
+        ? "autoScalerImageView:v1:" + encodeURIComponent((media.src || media.currentSrc || location.href).split("#")[0])
+        : null;
     let storedState = null;
     const hasViolentmonkeyStorage =
         typeof GM_getValue === "function" && typeof GM_setValue === "function";
@@ -157,6 +164,56 @@
     storedState = localState && localSavedAt > managerSavedAt
         ? localState
         : (managerState || localState);
+
+    // Restore image view preferences from a resource-specific record. Prefer it
+    // when it is at least as new as the page record, while filling any missing
+    // fields from an older image record for backward compatibility.
+    if (IMAGE_VIEW_PERSIST_KEY) {
+        let managerImageViewState = null;
+        let localImageViewState = null;
+        if (hasViolentmonkeyStorage) {
+            try {
+                managerImageViewState = parseStoredState(GM_getValue(IMAGE_VIEW_PERSIST_KEY, null));
+            } catch (error) {
+                console.warn("Auto-Scaler: unable to read saved image view", error);
+            }
+        }
+        try {
+            localImageViewState = parseStoredState(localStorage.getItem(IMAGE_VIEW_PERSIST_KEY));
+        } catch (error) {
+            console.warn("Auto-Scaler: unable to read local image view", error);
+        }
+
+        const managerImageViewSavedAt = Number.isFinite(managerImageViewState?.savedAt)
+            ? managerImageViewState.savedAt : 0;
+        const localImageViewSavedAt = Number.isFinite(localImageViewState?.savedAt)
+            ? localImageViewState.savedAt : 0;
+        const imageViewState = localImageViewState && localImageViewSavedAt > managerImageViewSavedAt
+            ? localImageViewState
+            : (managerImageViewState || localImageViewState);
+
+        if (imageViewState) {
+            const imageViewFields = [
+                "viewMode", "constraintsEnabled", "constraintMode", "constraintModeAll",
+                "lastConstraintMode", "constraintsFree", "savedConstraintsEnabled",
+                "savedConstraintModeAll", "zoom", "panX", "panY"
+            ];
+            const pageSavedAt = Number.isFinite(storedState?.savedAt) ? storedState.savedAt : 0;
+            const imageSavedAt = Number.isFinite(imageViewState.savedAt) ? imageViewState.savedAt : 0;
+            const imageViewIsNewer = imageSavedAt >= pageSavedAt;
+            const mergedState = { ...(storedState || {}) };
+
+            for (const field of imageViewFields) {
+                if (imageViewIsNewer || typeof mergedState[field] === "undefined") {
+                    if (typeof imageViewState[field] !== "undefined") {
+                        mergedState[field] = imageViewState[field];
+                    }
+                }
+            }
+            if (imageViewIsNewer) mergedState.savedAt = imageSavedAt;
+            storedState = mergedState;
+        }
+    }
 
     // Migrate whichever copy was newest into Violentmonkey storage.
     if (storedState && hasViolentmonkeyStorage &&
@@ -228,6 +285,39 @@
             }
         }
 
+        // Keep image view preferences in their own per-resource record as well.
+        // This is intentionally separate from video playback and loop state.
+        if (IMAGE_VIEW_PERSIST_KEY) {
+            const imageViewState = {
+                version: 1,
+                savedAt: state.savedAt,
+                viewMode: mode,
+                constraintsEnabled,
+                constraintMode,
+                constraintModeAll,
+                lastConstraintMode,
+                constraintsFree,
+                savedConstraintsEnabled,
+                savedConstraintModeAll,
+                zoom,
+                panX,
+                panY
+            };
+
+            if (hasViolentmonkeyStorage) {
+                try {
+                    GM_setValue(IMAGE_VIEW_PERSIST_KEY, imageViewState);
+                } catch (error) {
+                    console.warn("Auto-Scaler: unable to save image view to Violentmonkey storage", error);
+                }
+            }
+            try {
+                localStorage.setItem(IMAGE_VIEW_PERSIST_KEY, JSON.stringify(imageViewState));
+            } catch (error) {
+                // Violentmonkey storage remains the primary persistent copy.
+            }
+        }
+
         if (!savedByManager && !hasViolentmonkeyStorage) {
             // localStorage fallback remains persistent unless Firefox clears
             // this website's data when the browser exits.
@@ -239,6 +329,7 @@
         persistTimer = setTimeout(savePersistentState, 250);
     }
 
+    window.addEventListener("blur", savePersistentState);
     window.addEventListener("pagehide", savePersistentState);
     window.addEventListener("beforeunload", savePersistentState);
     document.addEventListener("visibilitychange", () => {
