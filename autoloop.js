@@ -1,10 +1,10 @@
 // ==UserScript==
 // @name         Auto-Scaler (top & bottom) 3
 // @namespace    http://tampermonkey.net/
-// @version      7.83
+// @version      7.84
 // @downloadURL  https://raw.githubusercontent.com/linkedlisting/autoloop/main/autoloop.js
 // @homepageURL  https://github.com/linkedlisting/autoloop
-// @description  Auto-fit images/videos. Persistent loop chapters with per-loop speed and zoom, Shift+click a timeline loop range to switch to it, draggable transparent timeline, Shift+wheel frame stepping, and Shift+F5 reset that preserves loop chapters.
+// @description  Auto-fit images/videos. Persistent loop chapters with per-loop speed and zoom, Shift+click a timeline loop range to switch to it, draggable transparent timeline, Shift+wheel frame stepping, and F5 reset that preserves loop chapters.
 // @match        *://*/*
 // @match        *://*/*.jpg
 // @match        *://*/*.jpeg
@@ -2436,7 +2436,7 @@
             ["Ctrl+Right click", "Constrain all edges"],
             ["Alt+Right click", "Free mode on/off"],
             ["B / Esc", "Close this key map"],
-            ["Shift+F5", "Reset settings, keep loop chapters"]
+            ["F5", "Reset settings, keep loop chapters"]
         ];
 
         const box = document.createElement("div");
@@ -3423,7 +3423,7 @@
     });
 
     //-------------------------------------------------------
-    // Shift+F5: reset all settings but keep loop chapter positions.
+    // F5: reset all settings but keep loop chapter positions.
     // Per-loop speed and zoom return to defaults; chapter start/end remain.
     //-------------------------------------------------------
     function resetSettingsKeepLoopChapters() {
@@ -3495,7 +3495,7 @@
     // Use capture phase to prevent the browser's hard-reload shortcut.
     window.addEventListener("keydown", ev => {
         if (
-            ev.shiftKey &&
+            !ev.shiftKey &&
             !ev.ctrlKey &&
             !ev.altKey &&
             !ev.metaKey &&
