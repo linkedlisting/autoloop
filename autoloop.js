@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Auto-Scaler (top & bottom) 3
 // @namespace    http://tampermonkey.net/
-// @version      7.84
+// @version      7.85
 // @downloadURL  https://raw.githubusercontent.com/linkedlisting/autoloop/main/autoloop.js
 // @homepageURL  https://github.com/linkedlisting/autoloop
 // @description  Auto-fit images/videos. Persistent loop chapters with per-loop speed and zoom, Shift+click a timeline loop range to switch to it, draggable transparent timeline, Shift+wheel frame stepping, and F5 reset that preserves loop chapters.
@@ -2255,7 +2255,40 @@
     // Both listeners run in the capture phase and stop the event, so the browser's
     // own Space handling doesn't toggle play/pause a second time.
     window.addEventListener("keydown", (ev) => {
-        if (!isVideo || ev.metaKey) return;
+        if (ev.metaKey) return;
+
+        // Shared image/video view shortcut: Alt+Shift+Up/Down zooms around
+        // the viewport center. Keep this outside the video-only controls so
+        // standalone images get the same persistent zoom behavior.
+                // Alt + Shift + Up/Down: zoom in/out around the viewport center.
+                if (ev.altKey && ev.shiftKey && !ev.ctrlKey &&
+                    (ev.key === "ArrowUp" || ev.key === "ArrowDown")) {
+                    switchToFreeMode();
+                    const oldZoom = zoom;
+                    const factor = ev.key === "ArrowUp" ? 1.1 : 1 / 1.1;
+                    zoom *= factor;
+                    if (constraintsEnabled) {
+                        zoom = Math.max(getMinZoom(), Math.min(zoom, 20));
+                    } else {
+                        zoom = Math.max(0.05, Math.min(zoom, 20));
+                    }
+                    const anchorX = window.innerWidth / 2;
+                    const anchorY = window.innerHeight / 2;
+                    panX = anchorX + (panX - anchorX) * (zoom / oldZoom);
+                    panY = anchorY + (panY - anchorY) * (zoom / oldZoom);
+                    if (constraintsEnabled) constrainPan();
+                    const activeLoop = isVideo ? getSelectedLoop() : null;
+                    if (activeLoop) activeLoop.zoom = zoom;
+                    scaleMedia();
+                    schedulePersistentSave();
+                    updateTimeline();
+                    showToast("Zoom: " + zoom.toFixed(2) + "x");
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                    return;
+                }
+
+        if (!isVideo) return;
 
         // Space: play/pause
         if (ev.key === " " && !ev.ctrlKey && !ev.altKey && !ev.shiftKey) {
@@ -2268,34 +2301,6 @@
         // V: boost while held
         if (ev.key.toLowerCase() === "v" && !ev.ctrlKey && !ev.altKey) {
             startBoost("v");
-            ev.preventDefault();
-            ev.stopPropagation();
-            return;
-        }
-
-        // Alt + Shift + Up/Down: zoom in/out around the viewport center.
-        if (ev.altKey && ev.shiftKey && !ev.ctrlKey &&
-            (ev.key === "ArrowUp" || ev.key === "ArrowDown")) {
-            switchToFreeMode();
-            const oldZoom = zoom;
-            const factor = ev.key === "ArrowUp" ? 1.1 : 1 / 1.1;
-            zoom *= factor;
-            if (constraintsEnabled) {
-                zoom = Math.max(getMinZoom(), Math.min(zoom, 20));
-            } else {
-                zoom = Math.max(0.05, Math.min(zoom, 20));
-            }
-            const anchorX = window.innerWidth / 2;
-            const anchorY = window.innerHeight / 2;
-            panX = anchorX + (panX - anchorX) * (zoom / oldZoom);
-            panY = anchorY + (panY - anchorY) * (zoom / oldZoom);
-            if (constraintsEnabled) constrainPan();
-            const activeLoop = isVideo ? getSelectedLoop() : null;
-            if (activeLoop) activeLoop.zoom = zoom;
-            scaleMedia();
-            schedulePersistentSave();
-            updateTimeline();
-            showToast("Zoom: " + zoom.toFixed(2) + "x");
             ev.preventDefault();
             ev.stopPropagation();
             return;
@@ -2425,8 +2430,11 @@
 
         const imageKeys = [
             ["Wheel", "Zoom (Shift: fine)"],
+            ["Alt+Wheel", "Pan vertically (Shift: fine)"],
+            ["Alt+Shift+↑ ↓", "Zoom in / out"],
             ["← →", "Pan horizontally (Shift: fine)"],
-            ["Ctrl+← →", "Pan vertically (Shift: fine)"]
+            ["Ctrl+← →", "Pan vertically (Shift: fine)"],
+            ["Ctrl+↑ ↓", "Pan vertically (Shift: fine)"]
         ];
 
         const commonKeys = [
@@ -2934,32 +2942,36 @@
                 ev.preventDefault();
             }
         } else {
-            // For images: keep original behavior
-            if (
-                ["ArrowLeft", "ArrowRight"].includes(ev.key)
-            ) {
+            // Images retain their original arrow bindings and also support the
+            // video viewer's Ctrl+Up/Down vertical-pan shortcut.
+            if (["ArrowLeft", "ArrowRight"].includes(ev.key)) {
                 switchToFreeMode();
 
                 const step = ev.shiftKey ? 10 : 50;
 
                 if (ev.ctrlKey) {
-                    if (ev.key === "ArrowLeft") {
-                        panY -= step;
-                    } else {
-                        panY += step;
-                    }
+                    if (ev.key === "ArrowLeft") panY -= step;
+                    else panY += step;
                 } else {
-                    if (ev.key === "ArrowLeft") {
-                        panX -= step;
-                    } else {
-                        panX += step;
-                    }
+                    if (ev.key === "ArrowLeft") panX -= step;
+                    else panX += step;
                 }
 
-                if (constraintsEnabled) {
-                    constrainPan();
-                }
+                if (constraintsEnabled) constrainPan();
+                scaleMedia();
+                ev.preventDefault();
+            } else if (
+                ev.ctrlKey &&
+                !ev.altKey &&
+                ["ArrowUp", "ArrowDown"].includes(ev.key)
+            ) {
+                switchToFreeMode();
 
+                const step = ev.shiftKey ? 10 : 50;
+                if (ev.key === "ArrowUp") panY -= step;
+                else panY += step;
+
+                if (constraintsEnabled) constrainPan();
                 scaleMedia();
                 ev.preventDefault();
             }
