@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Auto-Scaler (top & bottom) 3
 // @namespace    http://tampermonkey.net/
-// @version      7.86
+// @version      7.87
 // @downloadURL  https://raw.githubusercontent.com/linkedlisting/autoloop/main/autoloop.js
 // @homepageURL  https://github.com/linkedlisting/autoloop
 // @description  Auto-fit images/videos. Persistent loop chapters with per-loop speed and zoom, Shift+click a timeline loop range to switch to it, draggable transparent timeline, Shift+wheel frame stepping, and F5 reset that preserves loop chapters.
@@ -108,6 +108,31 @@
             } else if (vids.length === 1) {
                 media = vids[0];
                 isVideo = true;
+            }
+        }
+    }
+
+    // Some browsers wrap a directly opened remote media file in extra document
+    // elements. If the response itself is an image/video resource (or its URL
+    // has a known media extension), accept exactly one media element anywhere
+    // in the document. Ordinary web pages with one incidental image stay alone.
+    if (!media) {
+        const directMediaType =
+            typeof document.contentType === "string" &&
+            /^(image|video)\//i.test(document.contentType);
+        const mediaPath = (() => {
+            try { return new URL(location.href).pathname.toLowerCase(); }
+            catch (_) { return location.pathname.toLowerCase(); }
+        })();
+        const directMediaExtension =
+            /\.(?:avif|bmp|gif|jpe?g|png|webp|apng|tiff?|mp4|m4v|webm|og[gv]|mov|avi|mkv|mpeg|mpg|3gp)$/i
+                .test(mediaPath);
+
+        if (directMediaType || directMediaExtension) {
+            const candidates = document.querySelectorAll("img, video");
+            if (candidates.length === 1) {
+                media = candidates[0];
+                isVideo = media.tagName === "VIDEO";
             }
         }
     }
@@ -2944,6 +2969,7 @@
                 }
 
                 scaleMedia();
+                schedulePersistentSave();
                 ev.preventDefault();
             } else if (
                 ["ArrowUp", "ArrowDown"].includes(ev.key) &&
@@ -2966,6 +2992,7 @@
                 }
 
                 scaleMedia();
+                schedulePersistentSave();
                 ev.preventDefault();
             }
         } else {
