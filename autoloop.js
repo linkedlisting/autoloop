@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Auto-Scaler (top & bottom) 3
 // @namespace    http://tampermonkey.net/
-// @version      7.85
+// @version      7.86
 // @downloadURL  https://raw.githubusercontent.com/linkedlisting/autoloop/main/autoloop.js
 // @homepageURL  https://github.com/linkedlisting/autoloop
 // @description  Auto-fit images/videos. Persistent loop chapters with per-loop speed and zoom, Shift+click a timeline loop range to switch to it, draggable transparent timeline, Shift+wheel frame stepping, and F5 reset that preserves loop chapters.
@@ -196,7 +196,7 @@
             const imageViewFields = [
                 "viewMode", "constraintsEnabled", "constraintMode", "constraintModeAll",
                 "lastConstraintMode", "constraintsFree", "savedConstraintsEnabled",
-                "savedConstraintModeAll", "zoom", "panX", "panY"
+                "savedConstraintModeAll", "zoom", "panX", "panY", "viewCenterX", "viewCenterY"
             ];
             const pageSavedAt = Number.isFinite(storedState?.savedAt) ? storedState.savedAt : 0;
             const imageSavedAt = Number.isFinite(imageViewState.savedAt) ? imageViewState.savedAt : 0;
@@ -263,7 +263,15 @@
             savedConstraintModeAll,
             zoom,
             panX,
-            panY
+            panY,
+            // Store the source-image point currently under the viewport center.
+            // Ratios survive Firefox reopening the window at a different size.
+            viewCenterX: isMediaReady()
+                ? (window.innerWidth / 2 - panX) / (getMediaWidth() * zoom)
+                : undefined,
+            viewCenterY: isMediaReady()
+                ? (window.innerHeight / 2 - panY) / (getMediaHeight() * zoom)
+                : undefined
         };
 
         let savedByManager = false;
@@ -301,7 +309,9 @@
                 savedConstraintModeAll,
                 zoom,
                 panX,
-                panY
+                panY,
+                viewCenterX: state.viewCenterX,
+                viewCenterY: state.viewCenterY
             };
 
             if (hasViolentmonkeyStorage) {
@@ -1923,6 +1933,12 @@
     const hasSavedPan = Number.isFinite(storedState?.panX) && Number.isFinite(storedState?.panY);
     let panX = hasSavedPan ? storedState.panX : 0;
     let panY = hasSavedPan ? storedState.panY : 0;
+    const hasSavedViewCenter =
+        Number.isFinite(storedState?.viewCenterX) &&
+        Number.isFinite(storedState?.viewCenterY);
+    const savedViewCenterX = hasSavedViewCenter ? storedState.viewCenterX : 0.5;
+    const savedViewCenterY = hasSavedViewCenter ? storedState.viewCenterY : 0.5;
+    let restoreSavedViewCenterOnFirstScale = hasSavedViewCenter;
     let centerRestoredZoomOnFirstScale = hasSavedZoom && !hasSavedPan;
 
     //-------------------------------------------------------
@@ -2630,7 +2646,17 @@
             zoom = scale;
             panX = (winW - w * zoom) / 2;
             panY = (winH - h * zoom) / 2;
-        } else if (constraintsEnabled) {
+            restoreSavedViewCenterOnFirstScale = false;
+        } else {
+            // Restore the same source-image point at the viewport center even
+            // when Firefox reopens with a different window size or display scale.
+            if (restoreSavedViewCenterOnFirstScale) {
+                panX = winW / 2 - savedViewCenterX * w * zoom;
+                panY = winH / 2 - savedViewCenterY * h * zoom;
+                restoreSavedViewCenterOnFirstScale = false;
+            }
+
+            if (constraintsEnabled) {
             // Saved free-mode coordinates can belong to a previous viewport.
             // Revalidate the restored zoom and pan against the current video
             // dimensions and window before applying them, otherwise a reload
@@ -2644,6 +2670,7 @@
                 zoom = minZoom;
             }
             constrainPan();
+            }
         }
 
         if (isVideo) {
@@ -2959,6 +2986,7 @@
 
                 if (constraintsEnabled) constrainPan();
                 scaleMedia();
+                schedulePersistentSave();
                 ev.preventDefault();
             } else if (
                 ev.ctrlKey &&
@@ -2973,6 +3001,7 @@
 
                 if (constraintsEnabled) constrainPan();
                 scaleMedia();
+                schedulePersistentSave();
                 ev.preventDefault();
             }
         }
@@ -3078,6 +3107,7 @@
 
             if (constraintsEnabled) constrainPan();
             scaleMedia();
+            schedulePersistentSave();
         } else {
             // Ctrl + wheel (or unmodified image wheel): zoom around the cursor.
             const oldZoom = zoom;
